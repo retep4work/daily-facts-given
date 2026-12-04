@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from generate_script import generate  # noqa: E402
+from make_thumbnail import make_thumbnail  # noqa: E402
 from make_video import BURN_CAPTIONS, build_video  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,6 +29,16 @@ def main():
     secs = build_video(script, ROOT / "work", video)
     print(f"[main] video built: {secs:.1f}s")
 
+    thumb = None
+    if os.getenv("THUMBNAILS", "1") == "1":
+        try:
+            thumb = OUT / "thumb.jpg"
+            make_thumbnail(ROOT / "work" / "thumb_base.jpg", script["title"], thumb, CHANNEL_HANDLE)
+            print("[main] thumbnail built:", thumb)
+        except Exception as e:  # noqa: BLE001
+            print(f"[main] WARNING thumbnail not built: {e}")
+            thumb = None
+
     title = script["title"].strip()
     if "#shorts" not in title.lower():
         title = f"{title} #Shorts"
@@ -43,7 +54,7 @@ def main():
     if os.getenv("DRY_RUN") == "1":
         print("[main] DRY_RUN=1 -> skipping upload. File:", video)
     else:
-        from upload import upload, upload_caption
+        from upload import set_thumbnail, upload, upload_caption
         video_id = upload(str(video), title, description, tags, os.getenv("PRIVACY", "private"))
         print(f"[main] uploaded: https://youtube.com/shorts/{video_id}")
         srt = video.with_suffix(".srt")
@@ -53,6 +64,13 @@ def main():
                 print("[main] caption track uploaded")
             except Exception as e:  # noqa: BLE001  (video is already live; don't fail the run)
                 print(f"[main] WARNING caption upload failed: {e}")
+
+        if thumb:
+            try:
+                set_thumbnail(video_id, str(thumb))
+                print("[main] custom thumbnail set")
+            except Exception as e:  # noqa: BLE001  (video is already uploaded; don't fail the run)
+                print(f"[main] WARNING thumbnail upload failed: {e}")
 
     used.append({"topic": script["topic"], "title": title, "video_id": video_id})
     USED.write_text(json.dumps(used, indent=2, ensure_ascii=False))
