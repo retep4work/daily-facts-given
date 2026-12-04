@@ -29,7 +29,7 @@ def main():
     print(f"[main] video built: {secs:.1f}s")
 
     thumb = None
-    if os.getenv("THUMBNAILS", "1") == "1":
+    if os.getenv("THUMBNAILS", "0") == "1":
         try:
             from make_thumbnail import make_thumbnail  # lazy: a missing Pillow must not stop the video
             thumb = OUT / "thumb.jpg"
