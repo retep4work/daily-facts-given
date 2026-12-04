@@ -6,7 +6,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from generate_script import generate  # noqa: E402
-from make_thumbnail import make_thumbnail  # noqa: E402
 from make_video import BURN_CAPTIONS, build_video  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,6 +31,7 @@ def main():
     thumb = None
     if os.getenv("THUMBNAILS", "1") == "1":
         try:
+            from make_thumbnail import make_thumbnail  # lazy: a missing Pillow must not stop the video
             thumb = OUT / "thumb.jpg"
             make_thumbnail(ROOT / "work" / "thumb_base.jpg", script["title"], thumb, CHANNEL_HANDLE)
             print("[main] thumbnail built:", thumb)
