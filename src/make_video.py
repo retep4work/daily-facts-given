@@ -11,6 +11,9 @@ import requests
 VOICE = os.getenv("TTS_VOICE", "en-US-GuyNeural")
 RATE = os.getenv("TTS_RATE", "+8%")  # slightly faster = more Shorts-like
 W, H = 1080, 1920
+# Spoken + captioned ender added to every video. Set OUTRO_TEXT to "" to disable.
+OUTRO_TEXT = os.getenv("OUTRO_TEXT", "Subscribe to Daily Facts Given for more geography facts!")
+OUTRO_VISUAL = os.getenv("OUTRO_VISUAL", "earth from space")
 CAPTION_SIZE = int(os.getenv("CAPTION_SIZE", "64"))  # px on the 1080x1920 canvas; raise for bigger text
 BURN_CAPTIONS = os.getenv("BURN_CAPTIONS", "1") == "1"  # 1 = captions embedded in the video (default); 0 = separate YouTube caption track
 FALLBACK_QUERIES = ["world map travel", "earth from space", "aerial city", "ocean waves"]
@@ -172,7 +175,9 @@ def fetch_clip(query: str, used_ids: set, dest: Path) -> bool:
 # ---------- main builder ----------
 def build_video(script: dict, workdir: Path, out_path: Path) -> float:
     workdir.mkdir(parents=True, exist_ok=True)
-    segs = script["segments"]
+    segs = list(script["segments"])
+    if OUTRO_TEXT.strip():
+        segs.append({"text": OUTRO_TEXT.strip(), "visual": OUTRO_VISUAL})
     used_ids: set = set()
     seg_videos, seg_audios, all_words = [], [], []
     t = 0.0
