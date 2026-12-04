@@ -4,6 +4,7 @@ import time
 
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
 SCOPES = [
@@ -61,19 +62,38 @@ def set_thumbnail(video_id: str, image_path: str, max_wait: int = 300) -> None:
     ).execute()
 
 
-def upload(path: str, title: str, description: str, tags: list[str], privacy: str = "private") -> str:
-    body = {
-        "snippet": {
-            "title": title[:100],
-            "description": description[:4900],
-            "tags": tags[:15],
-            "categoryId": "27",  # Education
-        },
-        "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False},
-    }
-    media = MediaFileUpload(path, mimetype="video/mp4", chunksize=-1, resumable=True)
-    req = _service().videos().insert(part="snippet,status", body=body, media_body=media)
-    resp = None
-    while resp is None:
-        _, resp = req.next_chunk()
-    return resp["id"]
+def upload(path: str, title: str, description: str, tags: list[str],
+           privacy: str = "private", publish_at: str | None = None) -> str:
+    """Upload a video. With publish_at (UTC, e.g. 2026-12-05T02:00:00Z) it is stored as a
+    private *scheduled* video that YouTube publishes automatically at that time."""
+    yt = _service()
+    for lang in ("en-US", "en"):  # Video language: English (United States); fall back to plain "en"
+        body = {
+            "snippet": {
+                "title": title[:100],
+                "description": description[:4900],
+                "tags": tags[:15],
+                "categoryId": "27",  # Education
+                "defaultLanguage": lang,
+                "defaultAudioLanguage": lang,
+            },
+            "status": {
+                "privacyStatus": "private" if publish_at else privacy,
+                "selfDeclaredMadeForKids": False,
+            },
+        }
+        if publish_at:
+            body["status"]["publishAt"] = publish_at
+        try:
+            media = MediaFileUpload(path, mimetype="video/mp4", chunksize=-1, resumable=True)
+            req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
+            resp = None
+            while resp is None:
+                _, resp = req.next_chunk()
+            return resp["id"]
+        except HttpError as e:
+            if lang == "en-US" and "language" in str(e).lower():
+                print(f"[upload] language en-US rejected, retrying with 'en': {e}")
+                continue
+            raise
+    raise RuntimeError("upload failed")
