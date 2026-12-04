@@ -217,6 +217,12 @@ def build_video(script: dict, workdir: Path, out_path: Path) -> float:
         lst.write_text("".join(f"file '{f.name}'\n" for f in files))
         run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst.name, *extra, name], cwd=workdir)
 
+    # Clean footage frame (no captions) used as the thumbnail background
+    try:
+        run(["ffmpeg", "-y", "-ss", "0.6", "-i", "video.mp4", "-frames:v", "1", "-q:v", "2", "thumb_base.jpg"], cwd=workdir)
+    except subprocess.CalledProcessError:
+        pass
+
     # Embedded captions by default; a separate .srt is only made when BURN_CAPTIONS=0
     if not BURN_CAPTIONS:
         out_path.with_suffix(".srt").write_text(build_srt(caption_chunks(all_words, 0, per_chunk=6)), encoding="utf-8")
