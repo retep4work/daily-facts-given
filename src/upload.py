@@ -42,6 +42,25 @@ def upload_caption(video_id: str, srt_path: str, language: str = "en", name: str
     raise RuntimeError(f"caption upload failed: {last}")
 
 
+def set_thumbnail(video_id: str, image_path: str, max_wait: int = 300) -> None:
+    """Shorts need the video to finish processing before a custom thumbnail sticks."""
+    yt = _service()
+    waited = 0
+    while waited <= max_wait:
+        items = yt.videos().list(part="processingDetails", id=video_id).execute().get("items", [])
+        status = items[0].get("processingDetails", {}).get("processingStatus") if items else None
+        if status == "succeeded":
+            break
+        if status == "failed":
+            raise RuntimeError("YouTube reports the video processing failed")
+        time.sleep(15)
+        waited += 15
+    yt.thumbnails().set(
+        videoId=video_id,
+        media_body=MediaFileUpload(image_path, mimetype="image/jpeg"),
+    ).execute()
+
+
 def upload(path: str, title: str, description: str, tags: list[str], privacy: str = "private") -> str:
     body = {
         "snippet": {
