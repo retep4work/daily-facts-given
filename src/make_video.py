@@ -11,7 +11,7 @@ import requests
 VOICE = os.getenv("TTS_VOICE", "en-US-GuyNeural")
 RATE = os.getenv("TTS_RATE", "+8%")  # slightly faster = more Shorts-like
 W, H = 1080, 1920
-BURN_CAPTIONS = os.getenv("BURN_CAPTIONS", "0") == "1"  # 0 = upload captions as a separate YouTube track
+BURN_CAPTIONS = os.getenv("BURN_CAPTIONS", "1") == "1"  # 1 = captions embedded in the video (default); 0 = separate YouTube caption track
 FALLBACK_QUERIES = ["world map travel", "earth from space", "aerial city", "ocean waves"]
 
 
@@ -211,8 +211,9 @@ def build_video(script: dict, workdir: Path, out_path: Path) -> float:
         lst.write_text("".join(f"file '{f.name}'\n" for f in files))
         run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst.name, *extra, name], cwd=workdir)
 
-    # Subtitle file for YouTube (always written, uploaded as a separate caption track)
-    out_path.with_suffix(".srt").write_text(build_srt(caption_chunks(all_words, 0, per_chunk=6)), encoding="utf-8")
+    # Embedded captions by default; a separate .srt is only made when BURN_CAPTIONS=0
+    if not BURN_CAPTIONS:
+        out_path.with_suffix(".srt").write_text(build_srt(caption_chunks(all_words, 0, per_chunk=6)), encoding="utf-8")
 
     if BURN_CAPTIONS:
         (workdir / "subs.ass").write_text(build_ass(caption_chunks(all_words, 0, 3)), encoding="utf-8")
