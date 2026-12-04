@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -55,7 +56,14 @@ def main():
         print("[main] DRY_RUN=1 -> skipping upload. File:", video)
     else:
         from upload import set_thumbnail, upload, upload_caption
-        video_id = upload(str(video), title, description, tags, os.getenv("PRIVACY", "private"))
+        publish_at = None
+        delay = float(os.getenv("PUBLISH_DELAY_HOURS") or 0)
+        if delay > 0:
+            when = (datetime.now(timezone.utc) + timedelta(hours=delay)).replace(second=0, microsecond=0)
+            publish_at = when.strftime("%Y-%m-%dT%H:%M:%SZ")
+            ph = when + timedelta(hours=8)
+            print(f"[main] scheduled to go public at {publish_at} (Philippine time {ph:%Y-%m-%d %H:%M})")
+        video_id = upload(str(video), title, description, tags, os.getenv("PRIVACY", "private"), publish_at)
         print(f"[main] uploaded: https://youtube.com/shorts/{video_id}")
         srt = video.with_suffix(".srt")
         if not BURN_CAPTIONS and srt.exists():
