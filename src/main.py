@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from generate_script import generate  # noqa: E402
-from make_video import build_video  # noqa: E402
+from make_video import BURN_CAPTIONS, build_video  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 USED = ROOT / "used_facts.json"
@@ -47,7 +47,7 @@ def main():
         video_id = upload(str(video), title, description, tags, os.getenv("PRIVACY", "private"))
         print(f"[main] uploaded: https://youtube.com/shorts/{video_id}")
         srt = video.with_suffix(".srt")
-        if srt.exists():
+        if not BURN_CAPTIONS and srt.exists():
             try:
                 upload_caption(video_id, str(srt))
                 print("[main] caption track uploaded")
