@@ -6,8 +6,13 @@ import re
 
 import requests
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+BASE = "https://generativelanguage.googleapis.com/v1beta"
+MODEL_ENV = os.getenv("GEMINI_MODEL", "").strip()  # optional: force a specific model
+FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash"]
+_NOT_TEXT = ("tts", "image", "live", "audio", "transcribe", "translate", "robotics",
+             "computer", "omni", "embedding", "imagen", "veo", "lyria")
+_candidates = None
+_working = None
 
 REGIONS = [
     "Africa", "East Asia", "Southeast Asia", "South Asia", "the Middle East",
@@ -68,20 +73,59 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", s.lower()).strip()
 
 
+def _headers():
+    return {"x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json"}
+
+
+def _list_models() -> list[str]:
+    """Ask Google which text 'flash' models this key can use (newest stable first)."""
+    names = []
+    try:
+        r = requests.get(f"{BASE}/models", headers=_headers(), params={"pageSize": 200}, timeout=30)
+        r.raise_for_status()
+        for m in r.json().get("models", []):
+            name = m["name"].split("/")[-1]
+            if "generateContent" not in m.get("supportedGenerationMethods", []):
+                continue
+            if "flash" not in name or any(b in name for b in _NOT_TEXT):
+                continue
+            names.append(name)
+    except requests.RequestException as e:
+        print(f"[script] could not list models: {e}")
+
+    def sort_key(n):
+        v = re.search(r"gemini-(\d+(?:\.\d+)?)", n)
+        return ("preview" in n or "exp" in n, -(float(v.group(1)) if v else 0), "lite" in n)
+
+    return sorted(set(names), key=sort_key)
+
+
 def _call_gemini(prompt: str) -> dict:
-    resp = requests.post(
-        API_URL.format(model=MODEL),
-        headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json"},
-        json={
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 1.0, "responseMimeType": "application/json"},
-        },
-        timeout=60,
-    )
-    resp.raise_for_status()
-    text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
-    return json.loads(text)
+    global _candidates, _working
+    if _candidates is None:
+        listed = [m for m in _list_models() if m != MODEL_ENV]
+        _candidates = ([MODEL_ENV] if MODEL_ENV else []) + (listed or FALLBACK_MODELS)
+        print("[script] models available to try:", _candidates[:6])
+    order = ([_working] if _working else []) + [m for m in _candidates if m != _working][:6]
+
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 1.0, "responseMimeType": "application/json"},
+    }
+    last = "no models tried"
+    for model in order:
+        resp = requests.post(f"{BASE}/models/{model}:generateContent", headers=_headers(), json=body, timeout=90)
+        if resp.status_code == 200:
+            _working = model
+            text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+            text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+            return json.loads(text)
+        last = f"{model}: HTTP {resp.status_code} {resp.text[:200]}"
+        print(f"[script] {last}")
+        if resp.status_code in (400, 403, 404, 429, 500, 503):
+            continue  # try the next model
+        resp.raise_for_status()
+    raise requests.RequestException(f"all models failed. Last: {last}")
 
 
 def _valid(d: dict, used_norm: set) -> str | None:
