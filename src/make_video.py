@@ -12,7 +12,7 @@ VOICE = os.getenv("TTS_VOICE", "en-US-GuyNeural")
 RATE = os.getenv("TTS_RATE", "+8%")  # slightly faster = more Shorts-like
 W, H = 1080, 1920
 # Spoken + captioned ender added to every video. Set OUTRO_TEXT to "" to disable.
-OUTRO_TEXT = os.getenv("OUTRO_TEXT", "Subscribe to Daily Facts Given for more geography facts!")
+OUTRO_TEXT = os.getenv("OUTRO_TEXT", "Subscribe to Daily Facts Given for more facts!")
 OUTRO_VISUAL = os.getenv("OUTRO_VISUAL", "earth from space")
 CAPTION_SIZE = int(os.getenv("CAPTION_SIZE", "64"))  # px on the 1080x1920 canvas; raise for bigger text
 BURN_CAPTIONS = os.getenv("BURN_CAPTIONS", "1") == "1"  # 1 = captions embedded in the video (default); 0 = separate YouTube caption track
