@@ -2,6 +2,7 @@
 import asyncio
 import os
 import random
+import re
 import subprocess
 from pathlib import Path
 
@@ -102,7 +103,7 @@ def caption_chunks(words, offset, per_chunk=3):
 
 
 # ---------- stock footage (Pixabay and/or Pexels, both free APIs) ----------
-def _fetch_pexels(query: str, used_ids: set, dest: Path) -> bool:
+def _fetch_pexels(query: str, used_ids: set, dest: Path, require_match: bool = False) -> bool:
     r = requests.get(
         "https://api.pexels.com/videos/search",
         headers={"Authorization": os.environ["PEXELS_API_KEY"]},
@@ -128,7 +129,7 @@ def _fetch_pexels(query: str, used_ids: set, dest: Path) -> bool:
     return True
 
 
-def _fetch_pixabay(query: str, used_ids: set, dest: Path) -> bool:
+def _fetch_pixabay(query: str, used_ids: set, dest: Path, require_match: bool = False) -> bool:
     r = requests.get(
         "https://pixabay.com/api/videos/",
         params={"key": os.environ["PIXABAY_API_KEY"], "q": query[:100], "video_type": "film",
@@ -139,7 +140,17 @@ def _fetch_pixabay(query: str, used_ids: set, dest: Path) -> bool:
     hits = [h for h in r.json().get("hits", []) if f"pixabay:{h['id']}" not in used_ids]
     if not hits:
         return False
-    hit = random.choice(hits[:10])
+    # Prefer clips whose tags actually contain the search words (relevance), then pick among the best.
+    words = [w for w in re.findall(r"[a-z]+", query.lower()) if len(w) > 2]
+
+    def score(h):
+        tags = h.get("tags", "").lower()
+        return sum(w in tags for w in words)
+
+    best_score = max(score(h) for h in hits)
+    if require_match and best_score == 0:
+        return False  # nothing on-topic; let the caller try another query
+    hit = random.choice([h for h in hits if score(h) == best_score][:5])
     # medium is usually 1080p; set PIXABAY_QUALITY=large for sharper (but much bigger) files
     order = [os.getenv("PIXABAY_QUALITY", "medium"), "medium", "large", "small"]
     url = next((hit["videos"][q]["url"] for q in order if hit["videos"].get(q, {}).get("url")), None)
@@ -154,7 +165,7 @@ def _fetch_pixabay(query: str, used_ids: set, dest: Path) -> bool:
     return True
 
 
-def fetch_clip(query: str, used_ids: set, dest: Path) -> bool:
+def fetch_clip(query: str, used_ids: set, dest: Path, require_match: bool = False) -> bool:
     """Try each stock provider that has an API key set (Pixabay first, then Pexels)."""
     providers = []
     if os.getenv("PIXABAY_API_KEY"):
@@ -165,7 +176,7 @@ def fetch_clip(query: str, used_ids: set, dest: Path) -> bool:
         raise RuntimeError("Set PIXABAY_API_KEY (or PEXELS_API_KEY)")
     for fn in providers:
         try:
-            if fn(query, used_ids, dest):
+            if fn(query, used_ids, dest, require_match):
                 return True
         except requests.RequestException as e:
             print(f"[video] {fn.__name__} failed for '{query}': {e}")
@@ -173,11 +184,12 @@ def fetch_clip(query: str, used_ids: set, dest: Path) -> bool:
 
 
 # ---------- main builder ----------
-def build_video(script: dict, workdir: Path, out_path: Path) -> float:
+def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | None = None) -> float:
     workdir.mkdir(parents=True, exist_ok=True)
     segs = list(script["segments"])
-    if OUTRO_TEXT.strip():
-        segs.append({"text": OUTRO_TEXT.strip(), "visual": OUTRO_VISUAL})
+    outro = OUTRO_TEXT if outro_text is None else outro_text
+    if outro.strip():
+        segs.append({"text": outro.strip(), "visual": OUTRO_VISUAL})
     used_ids: set = set()
     seg_videos, seg_audios, all_words = [], [], []
     t = 0.0
@@ -192,7 +204,12 @@ def build_video(script: dict, workdir: Path, out_path: Path) -> float:
         seg_audios.append(mp3)
 
         raw = workdir / f"clip{i}.mp4"
-        ok = fetch_clip(seg["visual"], used_ids, raw)
+        # 1) the specific phrase, 2) a simpler alternative phrase (both must really match),
+        # 3) generic fallbacks so a video is never blocked
+        ok = False
+        for q in (seg["visual"], seg.get("visual_alt")):
+            if q and not ok:
+                ok = fetch_clip(q, used_ids, raw, require_match=True)
         for q in FALLBACK_QUERIES:
             if ok:
                 break
