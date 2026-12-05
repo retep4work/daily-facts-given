@@ -58,8 +58,9 @@ Hard rules:
 - After the hook, explain the "why" or the twist, and end on the most surprising detail
   (not "like and subscribe").
 - Use 3 or 4 segments. Each segment gets a "visual": a 1-3 word search phrase for stock VIDEO footage
-  that matches that segment (concrete things, e.g. "Tokyo street night", "camel desert", "rice terraces").
-  Avoid people's names and brands.
+  that matches what THAT segment says (concrete things, e.g. "narrow strait", "camel desert", "rice terraces"),
+  and a "visual_alt": a simpler, more generic 1-2 word phrase that stock libraries surely have
+  (e.g. "lake aerial", "desert landscape", "mountain river"). Never use abstract words, people's names or brands.
 - TITLE: under 60 characters, fully accurate to what the script says (no exaggeration, nothing the script
   does not claim), written as a curious statement or question. No hashtags.
 - Prefer odd stories, exceptions and surprising contrasts over plain "biggest / longest / highest" records.
@@ -69,7 +70,7 @@ Return ONLY JSON in exactly this shape:
 {
   "topic": "3-6 word topic label",
   "title": "accurate, curious YouTube title under 60 chars, no hashtags",
-  "segments": [{"text": "...", "visual": "..."}],
+  "segments": [{"text": "...", "visual": "...", "visual_alt": "..."}],
   "source": "name of a reliable source/Wikipedia article where this can be verified",
   "tags": ["fact", "..."],
   "confidence": 1-10 (how sure you are the fact is accurate)
@@ -179,6 +180,104 @@ def generate(used_topics: list[str]) -> dict:
             continue
         return data
     raise RuntimeError("Could not generate a valid script after 5 attempts")
+
+
+STORY_PROMPT = """You write two-part scripts for a YouTube Shorts channel of GEOGRAPHY facts from around the world.
+
+Write ONE two-part story about this geography angle: %THEME% in/around %REGION%.
+Pick a story that genuinely splits in two: Part 1 sets up a surprising puzzle, Part 2 explains it.
+
+Rules for BOTH parts:
+- Only well-established, verifiable facts. If unsure, pick a different story. Never invent numbers.
+- Both parts are about the SAME place and must use the SAME names and numbers.
+- Short, punchy, conversational sentences. No emojis. Never write the words "Part 1" or "Part 2" in the narration.
+
+PART 1 (40-60 words, 3 or 4 segments):
+- The very first words MUST be "Did you know". The first sentence is under 20 words and delivers the
+  surprising puzzle immediately (a contradiction, an oddity or a striking specific detail).
+- It MUST END on an unresolved cliffhanger question that makes people want the answer
+  (example: "So how did that happen?"). Do NOT reveal the answer in Part 1.
+
+PART 2 (40-70 words, 3 or 4 segments):
+- Start with ONE short sentence recapping the puzzle (it must make sense to someone who did not see Part 1),
+  then reveal the answer or twist, and end on the most surprising detail. No "like and subscribe".
+
+Every segment has: "text"; "visual" = a 1-3 word stock VIDEO search phrase matching what THAT segment says;
+"visual_alt" = a simpler, generic 1-2 word phrase stock libraries surely have (e.g. "lake aerial").
+Never use abstract words, people's names or brands in visuals.
+
+TITLE: under 52 characters, accurate to the story, curious, no hashtags, and WITHOUT any "Part" label
+(the app adds "(Part 1)" and "(Part 2)").
+Do NOT reuse any of these already-covered topics: %USED%
+
+Return ONLY JSON in exactly this shape:
+{
+  "topic": "3-6 word topic label",
+  "title": "...",
+  "part1": {"segments": [{"text": "...", "visual": "...", "visual_alt": "..."}]},
+  "part2": {"segments": [{"text": "...", "visual": "...", "visual_alt": "..."}]},
+  "source": "reliable source / Wikipedia article where this can be verified",
+  "tags": ["geography", "..."],
+  "confidence": 1-10
+}"""
+
+
+def _words(segs):
+    return sum(len(x["text"].split()) for x in segs)
+
+
+def _valid_story(d: dict, used_norm: set):
+    try:
+        p1, p2 = d["part1"]["segments"], d["part2"]["segments"]
+    except (KeyError, TypeError):
+        return "missing parts"
+    for name, segs in (("part1", p1), ("part2", p2)):
+        if not 3 <= len(segs) <= 4:
+            return f"{name}: wrong segment count"
+        if not all(x.get("text") and x.get("visual") for x in segs):
+            return f"{name}: empty segment"
+    if not p1[0]["text"].strip().lower().startswith("did you know"):
+        return "part1 does not start with 'Did you know'"
+    hook = re.split(r"(?<=[.?!])\s", p1[0]["text"].strip())[0]
+    if len(hook.split()) > 22:
+        return "hook too long"
+    if not 32 <= _words(p1) <= 70:
+        return f"part1 bad length ({_words(p1)} words)"
+    if not 32 <= _words(p2) <= 80:
+        return f"part2 bad length ({_words(p2)} words)"
+    if not p1[-1]["text"].rstrip().endswith(("?", "...", "\u2026")):
+        return "part1 has no cliffhanger question"
+    title = d.get("title", "")
+    if not title or len(title) > 56 or "#" in title or "part" in title.lower():
+        return "bad title"
+    if _norm(d.get("topic", "")) in used_norm:
+        return "duplicate topic"
+    if float(d.get("confidence", 0)) < 8:
+        return "low confidence"
+    return None
+
+
+def generate_story(used_topics: list[str]) -> dict:
+    """One Gemini call that writes BOTH parts together, so facts, names and numbers stay consistent."""
+    used_norm = {_norm(t) for t in used_topics}
+    recent = ", ".join(used_topics[-60:]) or "none yet"
+    for attempt in range(1, 6):
+        prompt = (
+            STORY_PROMPT.replace("%THEME%", random.choice(THEMES))
+            .replace("%REGION%", random.choice(REGIONS))
+            .replace("%USED%", recent)
+        )
+        try:
+            data = _call_gemini(prompt)
+        except (requests.RequestException, ValueError, KeyError) as e:
+            print(f"[story] attempt {attempt}: API/parse error: {e}")
+            continue
+        reason = _valid_story(data, used_norm)
+        if reason:
+            print(f"[story] attempt {attempt}: rejected ({reason})")
+            continue
+        return data
+    raise RuntimeError("Could not generate a valid two-part story after 5 attempts")
 
 
 if __name__ == "__main__":
