@@ -21,18 +21,18 @@ REGIONS = [
 ]
 # Set THEME_SET=general (env/variable) to go back to mixed random facts later.
 GEOGRAPHY_THEMES = [
-    "a record-holding river, lake, mountain or desert",
-    "a strange border, enclave or exclave",
+    "a place that breaks an expectation (e.g. a desert with a lake, a country with no rivers)",
+    "a strange border, enclave or exclave and how it came to be",
+    "a map or border mistake, quirk or surprising exception",
     "an island or archipelago oddity",
     "a landlocked, tiny or oddly shaped country",
-    "a capital city or city with an unusual location",
-    "a natural wonder or unusual landform",
-    "a geographic extreme (highest, lowest, driest, wettest, hottest, coldest)",
-    "an ocean, sea, strait or coastline fact",
-    "volcanoes, earthquakes or tectonic features",
-    "time zones, the equator, poles or latitude/longitude oddities",
-    "climate or weather extremes of a place",
-    "population density or where people do (or don't) live",
+    "a city with an unusual location or a surprising fact about where it sits",
+    "a natural wonder or unusual landform and why it exists",
+    "a surprising geographic extreme and what makes it so extreme",
+    "an ocean, sea, strait or coastline oddity",
+    "volcanoes, earthquakes or tectonic oddities",
+    "time zones, the equator, poles or latitude/longitude quirks",
+    "a place where people live in an unexpected way because of geography",
 ]
 GENERAL_THEMES = [
     "a strange law or tradition", "food and drink", "an unusual place or landmark",
@@ -50,18 +50,25 @@ It must be a genuine geography fact about a real place or feature, not a general
 
 Hard rules:
 - The very first words of the script MUST be "Did you know".
+- HOOK: the first sentence must be under 20 words and deliver the surprising part immediately
+  (a contradiction, an oddity or a striking specific detail). Never open with a vague, generic statement.
+  Bad: "Did you know Africa has many deserts?"  Good: "Did you know there is a country with no rivers at all?"
 - Only use well-established, verifiable facts. If unsure, pick a different fact. Never invent numbers.
-- Total narration: 60-95 words, conversational, punchy, no emojis.
-- Split the narration into 4 or 5 segments. Each segment gets a "visual": a 1-3 word
-  search phrase for stock VIDEO footage that matches that segment (concrete things, e.g.
-  "Tokyo street night", "camel desert", "rice terraces"). Avoid people's names and brands.
-- End with a short curiosity line or a fun closing thought (not "like and subscribe").
+- Total narration: 45-70 words (a 20-28 second video). Conversational, punchy, SHORT sentences, no emojis.
+- After the hook, explain the "why" or the twist, and end on the most surprising detail
+  (not "like and subscribe").
+- Use 3 or 4 segments. Each segment gets a "visual": a 1-3 word search phrase for stock VIDEO footage
+  that matches that segment (concrete things, e.g. "Tokyo street night", "camel desert", "rice terraces").
+  Avoid people's names and brands.
+- TITLE: under 60 characters, fully accurate to what the script says (no exaggeration, nothing the script
+  does not claim), written as a curious statement or question. No hashtags.
+- Prefer odd stories, exceptions and surprising contrasts over plain "biggest / longest / highest" records.
 - Do NOT reuse any of these already-covered topics: %USED%
 
 Return ONLY JSON in exactly this shape:
 {
   "topic": "3-6 word topic label",
-  "title": "catchy YouTube title under 70 chars, no hashtags",
+  "title": "accurate, curious YouTube title under 60 chars, no hashtags",
   "segments": [{"text": "...", "visual": "..."}],
   "source": "name of a reliable source/Wikipedia article where this can be verified",
   "tags": ["fact", "..."],
@@ -131,15 +138,20 @@ def _call_gemini(prompt: str) -> dict:
 def _valid(d: dict, used_norm: set) -> str | None:
     """Return None if OK, otherwise the reason it was rejected."""
     segs = d.get("segments") or []
-    if not 3 <= len(segs) <= 6:
+    if not 3 <= len(segs) <= 5:
         return "wrong segment count"
     if not all(s.get("text") and s.get("visual") for s in segs):
         return "empty segment"
     if not segs[0]["text"].strip().lower().startswith("did you know"):
         return "does not start with 'Did you know'"
     words = sum(len(s["text"].split()) for s in segs)
-    if not 45 <= words <= 120:
+    if not 35 <= words <= 85:
         return f"bad length ({words} words)"
+    first_sentence = re.split(r"(?<=[.?!])\s", segs[0]["text"].strip())[0]
+    if len(first_sentence.split()) > 22:
+        return "hook too long"
+    if len(d.get("title", "")) > 70 or "#" in d.get("title", ""):
+        return "bad title"
     if _norm(d.get("topic", "")) in used_norm:
         return "duplicate topic"
     if float(d.get("confidence", 0)) < 8:
