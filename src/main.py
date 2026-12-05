@@ -19,7 +19,8 @@ OUT = ROOT / "output"
 CHANNEL_NAME = "Daily Facts Given"
 CHANNEL_HANDLE = "@dailyfactsgiven"
 CHANNEL_CTA = f"Follow {CHANNEL_NAME} ({CHANNEL_HANDLE}) for a new fact from around the world every day. Facts given. Every day."
-PART1_OUTRO = os.getenv("PART1_OUTRO") or "Part 2 comes out later today. Subscribe so you don't miss it!"
+PART1_OUTRO = os.getenv("PART1_OUTRO") or "Subscribe for Part 2!"
+LINK_PARTS = os.getenv("LINK_PARTS") == "1"  # 1 = put Part 1/Part 2 links in the descriptions (off: link via Studio's Related video)
 PART2_GAP_HOURS = float(os.getenv("PART2_GAP_HOURS") or 6)  # only used when scheduling (PUBLISH_DELAY_HOURS > 0)
 DRY = os.getenv("DRY_RUN") == "1"
 
@@ -126,19 +127,24 @@ def run_two_part(used):
     tags = list(dict.fromkeys(story["tags"] + ["Shorts", "did you know", "geography", "geography stories", "world facts"]))
     extra = ["#GeographyStories"]
 
-    # Part 2 goes up first so Part 1's description can link to it; then Part 2 gets the link back to Part 1.
+    d1 = make_description(n1, story["source"], story["tags"], extra)
     d2 = make_description(n2, story["source"], story["tags"], extra)
-    id2 = post_video(v2, t2, d2, tags, publish_time(PART2_GAP_HOURS))
-    d1 = make_description(n1, story["source"], story["tags"], extra,
-                          top_line="" if DRY else f"Part 2: https://youtube.com/shorts/{id2}")
-    id1 = post_video(v1, t1, d1, tags, publish_time())
-    if not DRY:
-        try:
-            from upload import prepend_to_description
-            prepend_to_description(id2, f"Part 1: https://youtube.com/shorts/{id1}")
-            print("[main] linked Part 2 back to Part 1")
-        except Exception as e:  # noqa: BLE001
-            print(f"[main] WARNING could not add Part 1 link to Part 2: {e}")
+    if not LINK_PARTS:
+        id1 = post_video(v1, t1, d1, tags, publish_time())
+        id2 = post_video(v2, t2, d2, tags, publish_time(PART2_GAP_HOURS))
+    else:
+        # Part 2 goes up first so Part 1's description can link to it; then Part 2 gets the link back to Part 1.
+        id2 = post_video(v2, t2, d2, tags, publish_time(PART2_GAP_HOURS))
+        d1 = make_description(n1, story["source"], story["tags"], extra,
+                              top_line="" if DRY else f"Part 2: https://youtube.com/shorts/{id2}")
+        id1 = post_video(v1, t1, d1, tags, publish_time())
+        if not DRY:
+            try:
+                from upload import prepend_to_description
+                prepend_to_description(id2, f"Part 1: https://youtube.com/shorts/{id1}")
+                print("[main] linked Part 2 back to Part 1")
+            except Exception as e:  # noqa: BLE001
+                print(f"[main] WARNING could not add Part 1 link to Part 2: {e}")
     save(used, {"topic": story["topic"], "title": base, "video_id": id1, "part2_id": id2, "mode": "two_part"})
 
 
