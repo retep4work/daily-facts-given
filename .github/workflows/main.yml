@@ -2,7 +2,8 @@ name: Post a Did You Know Short
 
 on:
   schedule:
-    - cron: "0 2,10 * * *"   # UTC -> 10:00 and 18:00 Philippines time
+    - cron: "0 4,12 * * *"
+      timezone: "Asia/Manila"
   workflow_dispatch:
 
 permissions:
