@@ -2,9 +2,15 @@ name: Post a Did You Know Short
 
 on:
   schedule:
-    - cron: "0 4,12 * * *"
+    - cron: "0 4 * * *"          # once a day at 4:00 AM Philippine time
       timezone: "Asia/Manila"
-  workflow_dispatch:
+  workflow_dispatch:              # lets you run it manually from the Actions tab
+    inputs:
+      mode:
+        description: "two_part = connected Part 1 + Part 2, single = one video"
+        type: choice
+        default: two_part
+        options: [two_part, single]
 
 permissions:
   contents: write
@@ -12,7 +18,7 @@ permissions:
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,7 +28,7 @@ jobs:
       - name: Install ffmpeg and font
         run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
       - run: pip install -r requirements.txt
-      - name: Make and upload the Short
+      - name: Make and upload the Short(s)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
@@ -31,6 +37,8 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           PRIVACY: ${{ vars.PRIVACY || 'private' }}
+          PUBLISH_DELAY_HOURS: ${{ vars.PUBLISH_DELAY_HOURS || '0' }}
+          STORY_MODE: ${{ github.event.inputs.mode || vars.STORY_MODE || 'two_part' }}
           THEME_SET: ${{ vars.THEME_SET || 'geography' }}
         run: python src/main.py
       - name: Save used topics
