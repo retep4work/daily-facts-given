@@ -62,6 +62,15 @@ def set_thumbnail(video_id: str, image_path: str, max_wait: int = 300) -> None:
     ).execute()
 
 
+def prepend_to_description(video_id: str, extra: str) -> None:
+    """Put a line (e.g. a link to the other part) at the top of an existing video's description."""
+    yt = _service()
+    sn = yt.videos().list(part="snippet", id=video_id).execute()["items"][0]["snippet"]
+    body = {k: sn[k] for k in ("title", "categoryId", "tags", "defaultLanguage", "defaultAudioLanguage") if k in sn}
+    body["description"] = (extra + "\n\n" + sn.get("description", ""))[:4900]
+    yt.videos().update(part="snippet", body={"id": video_id, "snippet": body}).execute()
+
+
 def upload(path: str, title: str, description: str, tags: list[str],
            privacy: str = "private", publish_at: str | None = None) -> str:
     """Upload a video. With publish_at (UTC, e.g. 2026-12-05T02:00:00Z) it is stored as a
