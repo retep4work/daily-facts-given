@@ -40,9 +40,7 @@ def main():
             print(f"[main] WARNING thumbnail not built: {e}")
             thumb = None
 
-    title = script["title"].strip()
-    if "#shorts" not in title.lower():
-        title = f"{title} #Shorts"
+    title = script["title"].replace("#Shorts", "").strip()
     hashtags = " ".join("#" + t.replace(" ", "") for t in script["tags"][:5])
     description = (
         f"{narration}\n\nSource to verify: {script['source']}\n\n"
