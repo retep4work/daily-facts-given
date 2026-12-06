@@ -64,6 +64,16 @@ PROMPT = """You write scripts for a YouTube Shorts channel of GEOGRAPHY facts fr
 Write ONE short script about this geography angle: %THEME% in/around %REGION%.
 It must be a genuine geography fact about a real place or feature, not a general trivia item.
 
+PARADOX RULE (most important): build the story around a true PARADOX, two facts about the same place that
+seem to contradict each other, stated in plain concrete words. Our best-performing videos did exactly this.
+  Great: "The Wettest Town with No Drinking Water", "The Most Confusing Border in Human History",
+         "A Country With No Rivers", "A Desert With More Lakes Than Anywhere".
+  Weak (do NOT write these): plain records ("Lake X Holds 10% of Earth's Fresh Water"), overstated claims
+         ("The Lake That Can Submerge Two Continents"), or generic "X is big" facts.
+The paradox must be literally TRUE and verifiable; never exaggerate to make it sound stranger.
+Pattern ideas: "the [superlative] [place] with no [expected thing]", "a [place] that is both X and Y",
+"[place] is [X], yet [Y]". The first sentence states the paradox; the later part(s) explain WHY it is true.
+
 Hard rules:
 - The very first words of the script MUST be "Did you know".
 - HOOK: the first sentence must be under 20 words and deliver the surprising part immediately
@@ -78,14 +88,15 @@ Hard rules:
   and a "visual_alt": a simpler, more generic 1-2 word phrase that stock libraries surely have
   (e.g. "lake aerial", "desert landscape", "mountain river"). Never use abstract words, people's names or brands.
 - TITLE: under 60 characters, fully accurate to what the script says (no exaggeration, nothing the script
-  does not claim), written as a curious statement or question. No hashtags.
+  does not claim). Use the paradox: e.g. "The Wettest Town with No Drinking Water". No hashtags.
 - Prefer odd stories, exceptions and surprising contrasts over plain "biggest / longest / highest" records.
 - Do NOT reuse any of these already-covered topics: %USED%
 
 Return ONLY JSON in exactly this shape:
 {
   "topic": "3-6 word topic label",
-  "title": "accurate, curious YouTube title under 60 chars, no hashtags",
+  "paradox": "one sentence: the two true facts that seem to contradict each other",
+  "title": "accurate paradox-style YouTube title under 60 chars, no hashtags",
   "segments": [{"text": "...", "visual": "...", "visual_alt": "..."}],
   "source": "name of a reliable source/Wikipedia article where this can be verified",
   "tags": ["fact", "..."],
@@ -179,6 +190,8 @@ def _valid(d: dict, used_norm: set) -> str | None:
         return "bad title"
     if _norm(d.get("topic", "")) in used_norm:
         return "duplicate topic"
+    if len(str(d.get("paradox", "")).strip()) < 15:
+        return "no paradox stated"
     if float(d.get("confidence", 0)) < 8:
         return "low confidence"
     return None
@@ -210,6 +223,16 @@ STORY_PROMPT = """You write multi-part scripts for a YouTube Shorts channel of G
 
 Write ONE story about this angle: %THEME% in/around %REGION%.
 %PARTS_RULE%
+
+PARADOX RULE (most important): build the story around a true PARADOX, two facts about the same place that
+seem to contradict each other, stated in plain concrete words. Our best-performing videos did exactly this.
+  Great: "The Wettest Town with No Drinking Water", "The Most Confusing Border in Human History",
+         "A Country With No Rivers", "A Desert With More Lakes Than Anywhere".
+  Weak (do NOT write these): plain records ("Lake X Holds 10% of Earth's Fresh Water"), overstated claims
+         ("The Lake That Can Submerge Two Continents"), or generic "X is big" facts.
+The paradox must be literally TRUE and verifiable; never exaggerate to make it sound stranger.
+Pattern ideas: "the [superlative] [place] with no [expected thing]", "a [place] that is both X and Y",
+"[place] is [X], yet [Y]". The first sentence states the paradox; the later part(s) explain WHY it is true.
 The story must genuinely unfold step by step: each part reveals something new, and the last part pays it all off.
 When the angle involves history, make Part 1 a puzzle about the PLACE as it looks today (something odd on
 the map), and let the later parts reveal the historical reasons behind it.
@@ -237,13 +260,15 @@ Every segment has: "text"; "visual" = a 1-3 word stock VIDEO search phrase match
 "visual_alt" = a simpler, generic 1-2 word phrase stock libraries surely have (e.g. "lake aerial").
 Never use abstract words, people's names or brands in visuals.
 
-TITLE: under 52 characters, accurate to the story, curious, no hashtags, and WITHOUT any "Part" label
+TITLE: under 52 characters, accurate to the story, built on the paradox (e.g. "The Wettest Town with No
+Drinking Water"), no hashtags, and WITHOUT any "Part" label
 (the app adds "(Part 1)", "(Part 2)" ... itself).
 Do NOT reuse any of these already-covered topics: %USED%
 
 Return ONLY JSON in exactly this shape:
 {
   "topic": "3-6 word topic label",
+  "paradox": "one sentence: the two true facts that seem to contradict each other",
   "title": "...",
   "parts": [
     {"segments": [{"text": "...", "visual": "...", "visual_alt": "..."}]},
@@ -286,6 +311,8 @@ def _valid_story(d: dict, used_norm: set, wanted: str = "auto"):
         return "bad title"
     if _norm(d.get("topic", "")) in used_norm:
         return "duplicate topic"
+    if len(str(d.get("paradox", "")).strip()) < 15:
+        return "no paradox stated"
     if float(d.get("confidence", 0)) < 8:
         return "low confidence"
     return None
