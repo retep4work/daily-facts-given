@@ -14,7 +14,14 @@ RATE = os.getenv("TTS_RATE", "+8%")  # slightly faster = more Shorts-like
 W, H = 1080, 1920
 # Spoken + captioned ender added to every video. Set OUTRO_TEXT to "" to disable.
 OUTRO_TEXT = os.getenv("OUTRO_TEXT", "Subscribe to Daily Facts Given for more facts!")
-OUTRO_VISUAL = os.getenv("OUTRO_VISUAL", "earth from space")
+OUTRO_VISUAL = os.getenv("OUTRO_VISUAL", "random")  # "random" = a bright, scenic place on Earth; or any search phrase
+MIN_BRIGHTNESS = 70  # ender clips darker than this (0-255) are rejected
+ENDER_PLACES = [
+    "aerial mountains sunny", "tropical beach aerial", "city skyline daytime", "waterfall forest",
+    "desert dunes sunny", "rice terraces aerial", "fjord aerial", "island aerial blue water",
+    "green valley aerial", "lake mountains sunny", "coastline cliffs aerial", "countryside aerial",
+    "river valley aerial", "snow mountains sunny", "old town aerial", "canyon aerial", "harbor town aerial",
+]
 CAPTION_SIZE = int(os.getenv("CAPTION_SIZE", "64"))  # px on the 1080x1920 canvas; raise for bigger text
 BURN_CAPTIONS = os.getenv("BURN_CAPTIONS", "1") == "1"  # 1 = captions embedded in the video (default); 0 = separate YouTube caption track
 FALLBACK_QUERIES = ["world map travel", "earth from space", "aerial city", "ocean waves"]
@@ -246,6 +253,30 @@ def fetch_clip(query: str, used_ids: set, dest: Path, require_match: bool = Fals
     return False
 
 
+def brightness(path: Path) -> float:
+    """Average brightness (0-255) of the first frames; 255 if it can't be measured."""
+    try:
+        out = subprocess.check_output(
+            ["ffmpeg", "-v", "error", "-i", str(path), "-vf", "signalstats,metadata=print:file=-",
+             "-frames:v", "10", "-f", "null", "-"], stderr=subprocess.DEVNULL).decode()
+        vals = [float(x) for x in re.findall(r"YAVG=([0-9.]+)", out)]
+        return sum(vals) / len(vals) if vals else 255.0
+    except Exception:  # noqa: BLE001
+        return 255.0
+
+
+def fetch_random_place(used_ids: set, dest: Path) -> bool:
+    """Ender background: a random, bright, scenic place on Earth (dark clips are rejected)."""
+    for q in random.sample(ENDER_PLACES, len(ENDER_PLACES))[:6]:
+        if fetch_clip(q, used_ids, dest):
+            b = brightness(dest)
+            if b >= MIN_BRIGHTNESS:
+                print(f"[video] ender clip '{q}' (brightness {b:.0f})")
+                return True
+            print(f"[video] ender clip '{q}' too dark ({b:.0f}); trying another")
+    return False
+
+
 # ---------- main builder ----------
 def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | None = None) -> float:
     workdir.mkdir(parents=True, exist_ok=True)
@@ -273,9 +304,12 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
         # 1) the specific phrase, 2) a simpler alternative phrase (both must really match),
         # 3) generic fallbacks so a video is never blocked
         ok = False
-        for q in (seg["visual"], seg.get("visual_alt")):
-            if q and not ok:
-                ok = fetch_clip(q, used_ids, raw, require_match=True)
+        if seg["visual"] == "random":
+            ok = fetch_random_place(used_ids, raw)
+        else:
+            for q in (seg["visual"], seg.get("visual_alt")):
+                if q and not ok:
+                    ok = fetch_clip(q, used_ids, raw, require_match=True)
         for q in FALLBACK_QUERIES:
             if ok:
                 break
