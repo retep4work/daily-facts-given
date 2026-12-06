@@ -114,7 +114,17 @@ def _fetch_pexels(query: str, used_ids: set, dest: Path, require_match: bool = F
     vids = [v for v in r.json().get("videos", []) if f"pexels:{v['id']}" not in used_ids]
     if not vids:
         return False
-    vid = random.choice(vids[:8])
+    # Pexels already ranks by relevance; additionally prefer clips whose page slug contains the query words.
+    words = [w for w in re.findall(r"[a-z]+", query.lower()) if len(w) > 2]
+
+    def score(v):
+        slug = v.get("url", "").lower()
+        return sum(w in slug for w in words)
+
+    best_score = max(score(v) for v in vids)
+    if require_match and best_score == 0:
+        return False  # nothing on-topic; let the caller try another query or provider
+    vid = random.choice([v for v in vids if score(v) == best_score][:3])
     mp4s = [f for f in vid["video_files"] if f.get("file_type") == "video/mp4" and f.get("height")]
     good = [f for f in mp4s if 1280 <= f["height"] <= 2200] or mp4s
     if not good:
@@ -166,14 +176,12 @@ def _fetch_pixabay(query: str, used_ids: set, dest: Path, require_match: bool = 
 
 
 def fetch_clip(query: str, used_ids: set, dest: Path, require_match: bool = False) -> bool:
-    """Try each stock provider that has an API key set (Pixabay first, then Pexels)."""
-    providers = []
-    if os.getenv("PIXABAY_API_KEY"):
-        providers.append(_fetch_pixabay)
-    if os.getenv("PEXELS_API_KEY"):
-        providers.append(_fetch_pexels)
+    """Try each stock provider that has an API key. Order via STOCK_ORDER (default: pexels,pixabay)."""
+    table = {"pexels": (_fetch_pexels, "PEXELS_API_KEY"), "pixabay": (_fetch_pixabay, "PIXABAY_API_KEY")}
+    order = [p.strip().lower() for p in (os.getenv("STOCK_ORDER") or "pexels,pixabay").split(",")]
+    providers = [table[p][0] for p in order if p in table and os.getenv(table[p][1])]
     if not providers:
-        raise RuntimeError("Set PIXABAY_API_KEY (or PEXELS_API_KEY)")
+        raise RuntimeError("Set PEXELS_API_KEY and/or PIXABAY_API_KEY")
     for fn in providers:
         try:
             if fn(query, used_ids, dest, require_match):
