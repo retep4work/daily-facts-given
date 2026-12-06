@@ -7,10 +7,10 @@ on:
   workflow_dispatch:              # lets you run it manually from the Actions tab
     inputs:
       mode:
-        description: "two_part = connected Part 1 + Part 2, single = one video"
+        description: "story = connected multi-part story (2 or 3 parts), single = one video"
         type: choice
-        default: two_part
-        options: [two_part, single]
+        default: story
+        options: [story, single]
 
 permissions:
   contents: write
@@ -38,7 +38,8 @@ jobs:
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           PRIVACY: ${{ vars.PRIVACY || 'private' }}
           PUBLISH_DELAY_HOURS: ${{ vars.PUBLISH_DELAY_HOURS || '0' }}
-          STORY_MODE: ${{ github.event.inputs.mode || vars.STORY_MODE || 'two_part' }}
+          STORY_MODE: ${{ github.event.inputs.mode || vars.STORY_MODE || 'story' }}
+          STORY_PARTS: ${{ vars.STORY_PARTS || 'auto' }}
           THEME_SET: ${{ vars.THEME_SET || 'geography_history' }}
         run: python src/main.py
       - name: Save used topics
