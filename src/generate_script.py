@@ -93,6 +93,14 @@ Return ONLY JSON in exactly this shape:
 }"""
 
 
+def _nasa_hint() -> str:
+    """Only mention satellite visuals when NASA is explicitly enabled via STOCK_ORDER."""
+    if "nasa" in (os.getenv("STOCK_ORDER") or "").lower():
+        return ('\nFor at most ONE scene about a specific lake, coast, island, desert or region you may use '
+                '"<place name> satellite" as the "visual" (free NASA satellite imagery is searched for these).')
+    return ""
+
+
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", s.lower()).strip()
 
@@ -184,7 +192,7 @@ def generate(used_topics: list[str]) -> dict:
             PROMPT.replace("%THEME%", random.choice(THEMES))
             .replace("%REGION%", random.choice(REGIONS))
             .replace("%USED%", recent)
-        )
+        ) + _nasa_hint()
         try:
             data = _call_gemini(prompt)
         except (requests.RequestException, ValueError, KeyError) as e:
@@ -285,7 +293,7 @@ def generate_story(used_topics: list[str]) -> dict:
             STORY_PROMPT.replace("%THEME%", random.choice(THEMES))
             .replace("%REGION%", random.choice(REGIONS))
             .replace("%USED%", recent)
-        )
+        ) + _nasa_hint()
         try:
             data = _call_gemini(prompt)
         except (requests.RequestException, ValueError, KeyError) as e:
