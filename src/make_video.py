@@ -175,13 +175,68 @@ def _fetch_pixabay(query: str, used_ids: set, dest: Path, require_match: bool = 
     return True
 
 
+# Credit lines for sources that ask to be acknowledged (read by main.py after each build)
+CREDITS: set = set()
+NASA_SKIP = ("astronaut", "crew", "portrait", "employee", "logo", "insignia", "copyright", "\u00a9", "courtesy")
+
+
+def _fetch_nasa(query: str, used_ids: set, dest: Path, require_match: bool = False) -> bool:
+    """NASA Image and Video Library (free, no key). Only used when a scene genuinely matches,
+    and only for Earth/space imagery without people or logos. Saved as a .jpg next to dest."""
+    if not require_match:
+        return False
+    words = [w for w in re.findall(r"[a-z]+", query.lower()) if len(w) > 2 and w not in ("satellite", "view")]
+    if not words:
+        return False
+    r = requests.get("https://images-api.nasa.gov/search",
+                     params={"q": query, "media_type": "image", "page_size": 20}, timeout=30)
+    r.raise_for_status()
+    items = r.json().get("collection", {}).get("items", [])
+
+    def text(it):
+        d = it["data"][0]
+        return " ".join([d.get("title", ""), d.get("description", ""), *d.get("keywords", [])]).lower()
+
+    cands = [it for it in items if it.get("data") and f"nasa:{it['data'][0].get('nasa_id')}" not in used_ids
+             and not any(b in text(it) for b in NASA_SKIP)]
+
+    def score(it):
+        t = text(it)
+        return sum(w in t for w in words)
+
+    cands = [c for c in cands if score(c) >= len(words)]  # every place word must appear
+    if not cands:
+        return False
+    top = max(score(c) for c in cands)
+    item = random.choice([c for c in cands if score(c) == top][:3])
+    nasa_id = item["data"][0]["nasa_id"]
+    a = requests.get(f"https://images-api.nasa.gov/asset/{nasa_id}", timeout=30)
+    a.raise_for_status()
+    hrefs = [i["href"] for i in a.json().get("collection", {}).get("items", []) if i.get("href")]
+    pick = next((h for suffix in ("~large.jpg", "~medium.jpg", "~orig.jpg") for h in hrefs if h.endswith(suffix)), None)
+    if not pick:
+        return False
+    with requests.get(pick.replace("http://", "https://"), stream=True, timeout=60) as resp:
+        resp.raise_for_status()
+        with open(dest.with_suffix(".jpg"), "wb") as f:
+            for part in resp.iter_content(1 << 20):
+                f.write(part)
+    used_ids.add(f"nasa:{nasa_id}")
+    CREDITS.add("NASA Image and Video Library (images.nasa.gov)")
+    return True
+
+
 def fetch_clip(query: str, used_ids: set, dest: Path, require_match: bool = False) -> bool:
-    """Try each stock provider that has an API key. Order via STOCK_ORDER (default: pexels,pixabay)."""
-    table = {"pexels": (_fetch_pexels, "PEXELS_API_KEY"), "pixabay": (_fetch_pixabay, "PIXABAY_API_KEY")}
+    """Try each stock provider. Order via STOCK_ORDER (default: pexels,pixabay).
+    Providers without a key (Pexels/Pixabay) are skipped. NASA is OFF unless you add `nasa` to STOCK_ORDER."""
+    table = {"pexels": (_fetch_pexels, "PEXELS_API_KEY"), "pixabay": (_fetch_pixabay, "PIXABAY_API_KEY"),
+             "nasa": (_fetch_nasa, None)}
     order = [p.strip().lower() for p in (os.getenv("STOCK_ORDER") or "pexels,pixabay").split(",")]
-    providers = [table[p][0] for p in order if p in table and os.getenv(table[p][1])]
-    if not providers:
-        raise RuntimeError("Set PEXELS_API_KEY and/or PIXABAY_API_KEY")
+    providers = [table[p][0] for p in order if p in table and (table[p][1] is None or os.getenv(table[p][1]))]
+    if require_match and _fetch_nasa in providers and providers[0] is not _fetch_nasa and re.search(r"satellite|from space", query.lower()):
+        providers = [_fetch_nasa] + [p for p in providers if p is not _fetch_nasa]  # satellite scenes: NASA first
+    if not any(p is not _fetch_nasa for p in providers):
+        raise RuntimeError("Set PIXABAY_API_KEY and/or PEXELS_API_KEY")
     for fn in providers:
         try:
             if fn(query, used_ids, dest, require_match):
@@ -194,6 +249,7 @@ def fetch_clip(query: str, used_ids: set, dest: Path, require_match: bool = Fals
 # ---------- main builder ----------
 def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | None = None) -> float:
     workdir.mkdir(parents=True, exist_ok=True)
+    CREDITS.clear()
     segs = list(script["segments"])
     outro = OUTRO_TEXT if outro_text is None else outro_text
     if outro.strip():
@@ -212,6 +268,8 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
         seg_audios.append(mp3)
 
         raw = workdir / f"clip{i}.mp4"
+        img = raw.with_suffix(".jpg")
+        img.unlink(missing_ok=True)
         # 1) the specific phrase, 2) a simpler alternative phrase (both must really match),
         # 3) generic fallbacks so a video is never blocked
         ok = False
@@ -226,12 +284,16 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
             raise RuntimeError(f"No stock clip found for '{seg['visual']}'")
 
         seg_mp4 = workdir / f"v{i}.mp4"
-        run([
-            "ffmpeg", "-y", "-stream_loop", "-1", "-i", str(raw), "-t", f"{dur:.3f}",
-            "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,setsar=1",
-            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
-            str(seg_mp4),
-        ])
+        enc = ["-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", str(seg_mp4)]
+        if img.exists():  # still image (e.g. NASA): slow zoom, alternating in/out for variety
+            zoom = "min(1+0.0007*on,1.3)" if i % 2 == 0 else "max(1.3-0.0007*on,1)"
+            vf = (f"scale={int(W * 1.5)}:{int(H * 1.5)}:force_original_aspect_ratio=increase,"
+                  f"crop={int(W * 1.5)}:{int(H * 1.5)},"
+                  f"zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps=30,setsar=1")
+            run(["ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", str(img), "-t", f"{dur:.3f}", "-vf", vf, *enc])
+        else:
+            run(["ffmpeg", "-y", "-stream_loop", "-1", "-i", str(raw), "-t", f"{dur:.3f}",
+                 "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,setsar=1", *enc])
         seg_videos.append(seg_mp4)
         t += dur
 
