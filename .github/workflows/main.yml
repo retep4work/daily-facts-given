@@ -39,7 +39,7 @@ jobs:
           PRIVACY: ${{ vars.PRIVACY || 'private' }}
           PUBLISH_DELAY_HOURS: ${{ vars.PUBLISH_DELAY_HOURS || '0' }}
           STORY_MODE: ${{ github.event.inputs.mode || vars.STORY_MODE || 'two_part' }}
-          THEME_SET: ${{ vars.THEME_SET || 'geography' }}
+          THEME_SET: ${{ vars.THEME_SET || 'geography_history' }}
         run: python src/main.py
       - name: Save used topics
         run: |
