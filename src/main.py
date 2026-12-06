@@ -1,7 +1,7 @@
 """Pipeline entry point: script -> video(s) -> upload -> remember topic.
 
-STORY_MODE=single    (default) one video
-STORY_MODE=two_part  a connected Part 1 + Part 2 story, written together and linked to each other
+STORY_MODE=single           (default) one video
+STORY_MODE=story|two_part   a connected multi-part story (2 or 3 parts, see STORY_PARTS), written together
 """
 import json
 import os
@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from generate_script import generate, generate_story  # noqa: E402
-from make_video import BURN_CAPTIONS, build_video  # noqa: E402
+from make_video import BURN_CAPTIONS, CREDITS, build_video  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 USED = ROOT / "used_facts.json"
@@ -19,9 +19,9 @@ OUT = ROOT / "output"
 CHANNEL_NAME = "Daily Facts Given"
 CHANNEL_HANDLE = "@dailyfactsgiven"
 CHANNEL_CTA = f"Follow {CHANNEL_NAME} ({CHANNEL_HANDLE}) for a new fact from around the world every day. Facts given. Every day."
-PART1_OUTRO = os.getenv("PART1_OUTRO") or "Subscribe for Part 2!"
-LINK_PARTS = os.getenv("LINK_PARTS") == "1"  # 1 = put Part 1/Part 2 links in the descriptions (off: link via Studio's Related video)
-PART2_GAP_HOURS = float(os.getenv("PART2_GAP_HOURS") or 6)  # only used when scheduling (PUBLISH_DELAY_HOURS > 0)
+# Ender for every part except the last, e.g. "Subscribe for Part 2!"  ({next} = number of the next part)
+PART_OUTRO = os.getenv("PART_OUTRO") or os.getenv("PART1_OUTRO") or "Subscribe for Part {next}!"
+PART_GAP_HOURS = float(os.getenv("PART_GAP_HOURS") or os.getenv("PART2_GAP_HOURS") or 6)  # only when scheduling
 DRY = os.getenv("DRY_RUN") == "1"
 
 
@@ -36,11 +36,12 @@ def hashtag_line(script_tags, extra=()):
     return " ".join(out)
 
 
-def make_description(narration, source, script_tags, extra_hashtags=(), top_line=""):
+def make_description(narration, source, script_tags, extra_hashtags=(), top_line="", credits=()):
     top = f"{top_line}\n\n" if top_line else ""
+    credit = f"Imagery: {', '.join(sorted(credits))}\n\n" if credits else ""
     return (
         f"{top}{narration}\n\nSource to verify: {source}\n\n"
-        f"{CHANNEL_CTA}\n\nStock footage: Pexels (pexels.com) and Pixabay (pixabay.com)\n\n"
+        f"{CHANNEL_CTA}\n\nStock footage: Pexels (pexels.com) and Pixabay (pixabay.com)\n\n{credit}"
         f"{hashtag_line(script_tags, extra_hashtags)}"
     )
 
@@ -92,6 +93,7 @@ def run_single(used):
 
     video = OUT / "short.mp4"
     secs = build_video(script, ROOT / "work", video)
+    credits = list(CREDITS)
     print(f"[main] video built: {secs:.1f}s")
 
     thumb = None
@@ -105,47 +107,38 @@ def run_single(used):
             thumb = None
 
     title = script["title"].replace("#Shorts", "").strip()
-    description = make_description(narration, script["source"], script["tags"])
+    description = make_description(narration, script["source"], script["tags"], credits=credits)
     tags = list(dict.fromkeys(script["tags"] + ["Shorts", "did you know", "geography", "geography facts", "world facts"]))
     video_id = post_video(video, title, description, tags, publish_time(), thumb)
     save(used, {"topic": script["topic"], "title": title, "video_id": video_id})
 
 
-def run_two_part(used):
+def run_story(used):
     story = generate_story([u["topic"] for u in used])
-    n1 = " ".join(s["text"] for s in story["part1"]["segments"])
-    n2 = " ".join(s["text"] for s in story["part2"]["segments"])
-    print(f"[main] story: {story['topic']}\n[main] PART 1: {n1}\n[main] PART 2: {n2}")
+    parts = story["parts"]
+    n = len(parts)
+    narr = [" ".join(s["text"] for s in p["segments"]) for p in parts]
+    print(f"[main] story: {story['topic']} ({n} parts)")
+    for i, t in enumerate(narr, 1):
+        print(f"[main] PART {i}: {t}")
 
-    v1, v2 = OUT / "part1.mp4", OUT / "part2.mp4"
-    build_video({"segments": story["part1"]["segments"]}, ROOT / "work" / "part1", v1, outro_text=PART1_OUTRO)
-    build_video({"segments": story["part2"]["segments"]}, ROOT / "work" / "part2", v2)  # normal subscribe ender
-    print("[main] both parts built")
+    videos, credits = [], []
+    for i, p in enumerate(parts):
+        video = OUT / f"part{i + 1}.mp4"
+        outro = PART_OUTRO.format(next=i + 2) if i < n - 1 else None  # last part keeps the normal subscribe ender
+        build_video({"segments": p["segments"]}, ROOT / "work" / f"part{i + 1}", video, outro_text=outro)
+        videos.append(video)
+        credits.append(list(CREDITS))
+    print(f"[main] all {n} parts built")
 
     base = story["title"].strip()
-    t1, t2 = f"{base} (Part 1)", f"{base} (Part 2)"
     tags = list(dict.fromkeys(story["tags"] + ["Shorts", "did you know", "geography", "history", "geography stories", "world facts"]))
     extra = ["#GeographyStories", "#History"]
-
-    d1 = make_description(n1, story["source"], story["tags"], extra)
-    d2 = make_description(n2, story["source"], story["tags"], extra)
-    if not LINK_PARTS:
-        id1 = post_video(v1, t1, d1, tags, publish_time())
-        id2 = post_video(v2, t2, d2, tags, publish_time(PART2_GAP_HOURS))
-    else:
-        # Part 2 goes up first so Part 1's description can link to it; then Part 2 gets the link back to Part 1.
-        id2 = post_video(v2, t2, d2, tags, publish_time(PART2_GAP_HOURS))
-        d1 = make_description(n1, story["source"], story["tags"], extra,
-                              top_line="" if DRY else f"Part 2: https://youtube.com/shorts/{id2}")
-        id1 = post_video(v1, t1, d1, tags, publish_time())
-        if not DRY:
-            try:
-                from upload import prepend_to_description
-                prepend_to_description(id2, f"Part 1: https://youtube.com/shorts/{id1}")
-                print("[main] linked Part 2 back to Part 1")
-            except Exception as e:  # noqa: BLE001
-                print(f"[main] WARNING could not add Part 1 link to Part 2: {e}")
-    save(used, {"topic": story["topic"], "title": base, "video_id": id1, "part2_id": id2, "mode": "two_part"})
+    ids = []
+    for i, video in enumerate(videos):
+        desc = make_description(narr[i], story["source"], story["tags"], extra, credits=credits[i])
+        ids.append(post_video(video, f"{base} (Part {i + 1})", desc, tags, publish_time(i * PART_GAP_HOURS)))
+    save(used, {"topic": story["topic"], "title": base, "video_id": ids[0], "part_ids": ids, "mode": "story"})
 
 
 def main():
@@ -153,7 +146,7 @@ def main():
     used = json.loads(USED.read_text()) if USED.exists() else []
     mode = (os.getenv("STORY_MODE") or "single").strip().lower()
     print("[main] mode:", mode)
-    (run_two_part if mode == "two_part" else run_single)(used)
+    (run_story if mode in ("two_part", "story", "multi") else run_single)(used)
 
 
 if __name__ == "__main__":
