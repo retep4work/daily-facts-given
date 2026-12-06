@@ -40,7 +40,23 @@ GENERAL_THEMES = [
     "a world record or world-first", "architecture or engineering",
     "festivals and culture", "money, trade or economy", "transport and cities",
 ]
-THEMES = GEOGRAPHY_THEMES if os.getenv("THEME_SET", "geography") == "geography" else GENERAL_THEMES
+HISTORY_THEMES = [
+    "why a border has a strange shape and the historical decision behind it",
+    "why a capital city sits where it does, or why a capital was moved",
+    "a place that was renamed, abandoned or erased from the map and why",
+    "a historical mistake, treaty or deal that left an odd feature on today's map",
+    "a lake, sea or river that changed or vanished because of human decisions",
+    "a port, trade route or city that exists only because of a historical event",
+    "an island or territory with an unexpected owner and the story behind it",
+    "a country or region that was created, split or merged, and what that left on the map",
+    "a natural disaster that reshaped a place and how people adapted",
+    "a famous city or landmark built in a seemingly terrible spot, and why",
+    "a place whose name hides a surprising story",
+    "an old empire's boundary line that still shapes the map today",
+]
+# THEME_SET: geography_history (default) | geography | general
+_SET = os.getenv("THEME_SET", "geography_history").strip().lower()
+THEMES = {"geography": GEOGRAPHY_THEMES, "general": GENERAL_THEMES}.get(_SET, HISTORY_THEMES)
 
 PROMPT = """You write scripts for a YouTube Shorts channel of GEOGRAPHY facts from around the world
 (places, landforms, borders, climate, oceans, cities, countries).
@@ -186,10 +202,13 @@ STORY_PROMPT = """You write two-part scripts for a YouTube Shorts channel of GEO
 
 Write ONE two-part story about this geography angle: %THEME% in/around %REGION%.
 Pick a story that genuinely splits in two: Part 1 sets up a surprising puzzle, Part 2 explains it.
+When the angle involves history, make Part 1 a puzzle about the PLACE as it looks today (something odd on
+the map), and let Part 2 reveal the historical reason behind it.
 
 Rules for BOTH parts:
 - Only well-established, verifiable facts. If unsure, pick a different story. Never invent numbers.
 - Both parts are about the SAME place and must use the SAME names and numbers.
+- Stay neutral and factual about disputed borders or territories. No graphic violence, no politics or opinions.
 - Short, punchy, conversational sentences. No emojis. Never write the words "Part 1" or "Part 2" in the narration.
 
 PART 1 (40-60 words, 3 or 4 segments):
@@ -248,7 +267,7 @@ def _valid_story(d: dict, used_norm: set):
     if not p1[-1]["text"].rstrip().endswith(("?", "...", "\u2026")):
         return "part1 has no cliffhanger question"
     title = d.get("title", "")
-    if not title or len(title) > 56 or "#" in title or "part" in title.lower():
+    if not title or len(title) > 56 or "#" in title or re.search(r"\bpart\s*\d\b", title.lower()):
         return "bad title"
     if _norm(d.get("topic", "")) in used_norm:
         return "duplicate topic"
