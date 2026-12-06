@@ -81,5 +81,15 @@
     "video_id": "wjAe2vEDoJ4",
     "part2_id": "nnl3xxyT1eo",
     "mode": "two_part"
+  },
+  {
+    "topic": "Nevis Snow Name Paradox",
+    "title": "The Tropical Island Named After Snow",
+    "video_id": "6Iqi8FTgjQE",
+    "part_ids": [
+      "6Iqi8FTgjQE",
+      "tl4E4ZBjN6c"
+    ],
+    "mode": "story"
   }
 ]
