@@ -12,8 +12,10 @@ import requests
 VOICE = os.getenv("TTS_VOICE", "en-US-GuyNeural")
 RATE = os.getenv("TTS_RATE", "+8%")  # slightly faster = more Shorts-like
 W, H = 1080, 1920
+MIN_SECONDS = float(os.getenv("MIN_SECONDS") or 30)  # every video lasts at least this long
+MAX_PAD = 4.0  # at most this much silent padding on the ender; longer gaps are fixed by longer scripts instead
 # Spoken + captioned ender added to every video. Set OUTRO_TEXT to "" to disable.
-OUTRO_TEXT = os.getenv("OUTRO_TEXT", "Subscribe to Daily Facts Given for more facts!")
+OUTRO_TEXT = os.getenv("OUTRO_TEXT", "There's always more to the story. Subscribe to Daily Facts Given!")
 OUTRO_VISUAL = os.getenv("OUTRO_VISUAL", "random")  # "random" = a bright, scenic place on Earth; or any search phrase
 MIN_BRIGHTNESS = 70  # ender clips darker than this (0-255) are rejected
 ENDER_PLACES = [
@@ -293,6 +295,12 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
         mp3 = workdir / f"a{i}.mp3"
         words = asyncio.run(_tts(seg["text"], mp3))
         dur = duration(mp3)
+        if i == len(segs) - 1 and t + dur < MIN_SECONDS:  # safety net: hold the ender a little longer
+            extra = min(MIN_SECONDS - (t + dur), MAX_PAD)
+            padded = workdir / f"a{i}_pad.mp3"
+            run(["ffmpeg", "-y", "-i", str(mp3), "-af", f"apad=pad_dur={extra:.2f}", "-c:a", "libmp3lame", str(padded)])
+            mp3, dur = padded, duration(padded)
+            print(f"[video] padded the ender by {extra:.1f}s toward the {MIN_SECONDS:.0f}s minimum")
         if not words:
             words = _even_words(seg["text"], dur)
         all_words += [(w, a + t, b + t) for w, a, b in words]
