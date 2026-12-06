@@ -42,17 +42,17 @@ GENERAL_THEMES = [
 ]
 HISTORY_THEMES = [
     "why a border has a strange shape and the historical decision behind it",
-    "why a capital city sits where it does, or why a capital was moved",
-    "a place that was renamed, abandoned or erased from the map and why",
     "a historical mistake, treaty or deal that left an odd feature on today's map",
     "a lake, sea or river that changed or vanished because of human decisions",
-    "a port, trade route or city that exists only because of a historical event",
     "an island or territory with an unexpected owner and the story behind it",
-    "a country or region that was created, split or merged, and what that left on the map",
-    "a natural disaster that reshaped a place and how people adapted",
     "a famous city or landmark built in a seemingly terrible spot, and why",
-    "a place whose name hides a surprising story",
     "an old empire's boundary line that still shapes the map today",
+    "a place with an extreme (wettest, driest, coldest, windiest) that has the opposite problem",
+    "a place that is missing something you would expect (rivers, roads, a coastline, a capital)",
+    "a place where a basic rule seems broken (time zones, direction, flow, the calendar)",
+    "a place that sits in two countries, continents or time zones at once",
+    "a seemingly impossible location, and the reason it exists",
+    "a place far bigger, smaller or different than most people assume",
 ]
 # THEME_SET: geography_history (default) | geography | general
 _SET = os.getenv("THEME_SET", "geography_history").strip().lower()
@@ -61,7 +61,7 @@ THEMES = {"geography": GEOGRAPHY_THEMES, "general": GENERAL_THEMES}.get(_SET, HI
 PROMPT = """You write scripts for a YouTube Shorts channel of GEOGRAPHY facts from around the world
 (places, landforms, borders, climate, oceans, cities, countries).
 
-Write ONE short script about this geography angle: %THEME% in/around %REGION%.
+Write ONE short script about this geography angle: %THEME% (preferably in/around %REGION%, but choose a different region if it has a stronger TRUE story).
 It must be a genuine geography fact about a real place or feature, not a general trivia item.
 
 PARADOX RULE (most important): build the story around a true PARADOX, two facts about the same place that
@@ -80,9 +80,12 @@ Hard rules:
   (a contradiction, an oddity or a striking specific detail). Never open with a vague, generic statement.
   Bad: "Did you know Africa has many deserts?"  Good: "Did you know there is a country with no rivers at all?"
 - Only use well-established, verifiable facts. If unsure, pick a different fact. Never invent numbers.
-- Total narration: 45-70 words (a 20-28 second video). Conversational, punchy, SHORT sentences, no emojis.
+- Total narration: 72-95 words (about 28-36 seconds spoken; with the 4-second ender the finished video must last
+  at least 30 seconds). Conversational, punchy, SHORT sentences, no emojis. Use the extra length for one more
+  surprising detail or the 'why', never filler.
 - After the hook, explain the "why" or the twist, and end on the most surprising detail
-  (not "like and subscribe").
+  (not "like and subscribe"). The video must be COMPLETE: it answers its own hook, with no cliffhanger
+  and no mention of a "part 2" or "next video".
 - Use 3 or 4 segments. Each segment gets a "visual": a 1-3 word search phrase for stock VIDEO footage
   that matches what THAT segment says (concrete things, e.g. "narrow strait", "camel desert", "rice terraces"),
   and a "visual_alt": a simpler, more generic 1-2 word phrase that stock libraries surely have
@@ -181,7 +184,7 @@ def _valid(d: dict, used_norm: set) -> str | None:
     if not segs[0]["text"].strip().lower().startswith("did you know"):
         return "does not start with 'Did you know'"
     words = sum(len(s["text"].split()) for s in segs)
-    if not 35 <= words <= 85:
+    if not 70 <= words <= 100:
         return f"bad length ({words} words)"
     first_sentence = re.split(r"(?<=[.?!])\s", segs[0]["text"].strip())[0]
     if len(first_sentence.split()) > 22:
@@ -221,7 +224,7 @@ def generate(used_topics: list[str]) -> dict:
 
 STORY_PROMPT = """You write multi-part scripts for a YouTube Shorts channel of GEOGRAPHY + HISTORY stories from around the world.
 
-Write ONE story about this angle: %THEME% in/around %REGION%.
+Write ONE story about this angle: %THEME% (preferably in/around %REGION%, but choose a different region if it has a stronger TRUE story).
 %PARTS_RULE%
 
 PARADOX RULE (most important): build the story around a true PARADOX, two facts about the same place that
@@ -243,16 +246,16 @@ Rules for ALL parts:
 - Stay neutral and factual about disputed borders or territories. No graphic violence, no politics or opinions.
 - Short, punchy, conversational sentences. No emojis. Never write "Part 1", "Part 2" or "Part 3" in the narration.
 
-PART 1 (40-60 words, 3 or 4 segments):
+PART 1 (55-70 words, 3 or 4 segments):
 - The very first words MUST be "Did you know". The first sentence is under 20 words and delivers the
   surprising puzzle immediately (a contradiction, an oddity or a striking specific detail).
 - It MUST END on an unresolved cliffhanger question (example: "So how did that happen?"). Do NOT reveal the answer.
 
-MIDDLE PART (only when there are 3 parts; 40-65 words, 3 or 4 segments):
+MIDDLE PART (only when there are 3 parts; 55-75 words, 3 or 4 segments):
 - Start with ONE short sentence recapping what we know so far, then reveal the next piece with a new twist,
   and END on a new unresolved cliffhanger question.
 
-FINAL PART (40-70 words, 3 or 4 segments):
+FINAL PART (55-85 words, 3 or 4 segments):
 - Start with ONE short sentence recap (it must make sense to someone who did not see the earlier parts),
   then reveal the final answer and end on the most surprising detail. No "like and subscribe".
 
@@ -296,7 +299,7 @@ def _valid_story(d: dict, used_norm: set, wanted: str = "auto"):
             return f"part{i + 1}: wrong segment count"
         if not all(x.get("text") and x.get("visual") for x in segs):
             return f"part{i + 1}: empty segment"
-        lo, hi = 32, (70 if i == 0 else 80)
+        lo, hi = 50, (78 if i == 0 else 92)
         if not lo <= _words(segs) <= hi:
             return f"part{i + 1}: bad length ({_words(segs)} words)"
         if i < len(parts) - 1 and not segs[-1]["text"].rstrip().endswith(("?", "...", "\u2026")):
