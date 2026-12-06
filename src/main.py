@@ -40,7 +40,7 @@ def make_description(narration, source, script_tags, extra_hashtags=(), top_line
     top = f"{top_line}\n\n" if top_line else ""
     return (
         f"{top}{narration}\n\nSource to verify: {source}\n\n"
-        f"{CHANNEL_CTA}\n\nStock footage: Pixabay / Pexels\n\n"
+        f"{CHANNEL_CTA}\n\nStock footage: Pexels (pexels.com) and Pixabay (pixabay.com)\n\n"
         f"{hashtag_line(script_tags, extra_hashtags)}"
     )
 
@@ -124,8 +124,8 @@ def run_two_part(used):
 
     base = story["title"].strip()
     t1, t2 = f"{base} (Part 1)", f"{base} (Part 2)"
-    tags = list(dict.fromkeys(story["tags"] + ["Shorts", "did you know", "geography", "geography stories", "world facts"]))
-    extra = ["#GeographyStories"]
+    tags = list(dict.fromkeys(story["tags"] + ["Shorts", "did you know", "geography", "history", "geography stories", "world facts"]))
+    extra = ["#GeographyStories", "#History"]
 
     d1 = make_description(n1, story["source"], story["tags"], extra)
     d2 = make_description(n2, story["source"], story["tags"], extra)
