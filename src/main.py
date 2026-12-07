@@ -29,23 +29,23 @@ DRY = os.getenv("DRY_RUN") == "1"
 
 
 # ---------- helpers ----------
-def hashtag_line(script_tags, extra=()):
+def hashtag_line(script_tags, extra=(), skip=()):
     seen, out = set(), []
     for h in ["#" + t.replace(" ", "") for t in script_tags[:5]] + [
         "#Shorts", "#DidYouKnow", "#Geography", "#GeographyFacts", "#WorldFacts", *extra]:
-        if h.lower() not in seen:  # no duplicates like #geography and #Geography
+        if h.lower() not in seen and h.lower() not in {x.lower() for x in skip}:  # no duplicates like #geography and #Geography
             seen.add(h.lower())
             out.append(h)
     return " ".join(out)
 
 
-def make_description(narration, source, script_tags, extra_hashtags=(), top_line="", credits=()):
+def make_description(narration, source, script_tags, extra_hashtags=(), top_line="", credits=(), skip_tags=()):
     top = f"{top_line}\n\n" if top_line else ""
     credit = f"Imagery: {', '.join(sorted(credits))}\n\n" if credits else ""
     return (
         f"{top}{narration}\n\nSource to verify: {source}\n\n"
         f"{CHANNEL_CTA}\n\nStock footage: Pexels (pexels.com) and Pixabay (pixabay.com)\n\n{credit}"
-        f"{hashtag_line(script_tags, extra_hashtags)}"
+        f"{hashtag_line(script_tags, extra_hashtags, skip_tags)}"
     )
 
 
@@ -156,12 +156,11 @@ def run_ranking(used):
     print(f"[main] video built: {secs:.1f}s")
 
     title = data["title"].strip()
-    table = "\n".join(f"#{i['rank']} {i['name']}: {i['value']:,} {data['unit']}"
-                      for i in sorted(data["items"], key=lambda x: int(x["rank"])))
-    note = (f"Ranked by {data['criterion']} in {data['scope']} ({period_phrase(data['data_period'])}).\n{table}\n"
+    # No names or values in the description: the reveal stays in the video.
+    note = (f"Ranked by {data['criterion']} in {data['scope']} ({period_phrase(data['data_period'])}). "
             "Figures are as published by the source and may have changed since.")
     description = make_description(note, data["source"], data["tags"], ["#Top5"], credits=list(CREDITS))
-    tags = list(dict.fromkeys(data["tags"] + ["Shorts", "top 5", "geography", "geography facts", "world facts"]))
+    tags = list(dict.fromkeys(data["tags"] + ["Shorts", "did you know", "top 5", "geography", "geography facts", "world facts"]))
     video_id = post_video(video, title, description, tags, publish_time())
     save(used, {"topic": data["topic"], "title": title, "video_id": video_id, "mode": "ranking"})
 
