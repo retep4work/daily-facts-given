@@ -2,6 +2,8 @@
 
 STORY_MODE=single           (default) one video
 STORY_MODE=story|two_part   a connected multi-part story (2 or 3 parts, see STORY_PARTS), written together
+STORY_MODE=mix              mostly single paradox stories, with a Top 5 ranking every RANKING_EVERY-th video (default 4)
+STORY_MODE=ranking          a data-driven Top 5 countdown (data year/period stated, narration built from the data)
 """
 import json
 import os
@@ -12,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from generate_script import generate, generate_story  # noqa: E402
 from make_video import BURN_CAPTIONS, CREDITS, build_video  # noqa: E402
+from ranking import build_script, generate_ranking, period_phrase  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 USED = ROOT / "used_facts.json"
@@ -141,12 +144,43 @@ def run_story(used):
     save(used, {"topic": story["topic"], "title": base, "video_id": ids[0], "part_ids": ids, "mode": "story"})
 
 
+def run_ranking(used):
+    data = generate_ranking([u["topic"] for u in used])
+    script = build_script(data)
+    narration = " ".join(s["text"] for s in script["segments"])
+    print(f"[main] ranking: {data['title']}  |  data: {data['data_period']}  |  source: {data['source']}")
+    print(f"[main] script: {narration}")
+
+    video = OUT / "short.mp4"
+    secs = build_video(script, ROOT / "work", video)
+    print(f"[main] video built: {secs:.1f}s")
+
+    title = data["title"].strip()
+    table = "\n".join(f"#{i['rank']} {i['name']}: {i['value']:,} {data['unit']}"
+                      for i in sorted(data["items"], key=lambda x: int(x["rank"])))
+    note = (f"Ranked by {data['criterion']} in {data['scope']} ({period_phrase(data['data_period'])}).\n{table}\n"
+            "Figures are as published by the source and may have changed since.")
+    description = make_description(note, data["source"], data["tags"], ["#Top5"], credits=list(CREDITS))
+    tags = list(dict.fromkeys(data["tags"] + ["Shorts", "top 5", "geography", "geography facts", "world facts"]))
+    video_id = post_video(video, title, description, tags, publish_time())
+    save(used, {"topic": data["topic"], "title": title, "video_id": video_id, "mode": "ranking"})
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     used = json.loads(USED.read_text()) if USED.exists() else []
     mode = (os.getenv("STORY_MODE") or "single").strip().lower()
+    if mode == "mix":  # mostly paradox stories; every RANKING_EVERY-th video is a Top 5 ranking
+        every = int(os.getenv("RANKING_EVERY") or 4)
+        mode = "ranking" if every > 0 and (len(used) + 1) % every == 0 else "single"
+        print(f"[main] mix -> {mode} (video #{len(used) + 1}, ranking every {every})")
     print("[main] mode:", mode)
-    (run_story if mode in ("two_part", "story", "multi") else run_single)(used)
+    if mode == "ranking":
+        run_ranking(used)
+    elif mode in ("two_part", "story", "multi"):
+        run_story(used)
+    else:
+        run_single(used)
 
 
 if __name__ == "__main__":
