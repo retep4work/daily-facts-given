@@ -117,12 +117,11 @@ def caption_chunks(words, offset, per_chunk=3):
 
 # ---------- stock footage (Pixabay and/or Pexels, both free APIs) ----------
 def _fetch_pexels(query: str, used_ids: set, dest: Path, require_match: bool = False) -> bool:
-    r = requests.get(
-        "https://api.pexels.com/videos/search",
-        headers={"Authorization": os.environ["PEXELS_API_KEY"]},
-        params={"query": query, "orientation": "portrait", "size": "medium", "per_page": 15},
-        timeout=30,
-    )
+    args = dict(headers={"Authorization": os.environ["PEXELS_API_KEY"]},
+                params={"query": query, "orientation": "portrait", "size": "medium", "per_page": 15}, timeout=30)
+    r = requests.get("https://api.pexels.com/v1/videos/search", **args)  # current path (the old /videos/ path is being retired)
+    if r.status_code == 404:  # safety net in case the new path is unavailable
+        r = requests.get("https://api.pexels.com/videos/search", **args)
     r.raise_for_status()
     vids = [v for v in r.json().get("videos", []) if f"pexels:{v['id']}" not in used_ids]
     if not vids:
