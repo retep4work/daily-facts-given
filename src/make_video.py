@@ -70,7 +70,7 @@ def _ts(sec: float) -> str:
     return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
 
 
-def build_ass(chunks: list[tuple[str, float, float]]) -> str:
+def build_ass(chunks: list[tuple[str, float, float]], overlays=()) -> str:
     header = (
         "[Script Info]\nScriptType: v4.00+\n"
         f"PlayResX: {W}\nPlayResY: {H}\nWrapStyle: 0\n\n"
@@ -79,13 +79,17 @@ def build_ass(chunks: list[tuple[str, float, float]]) -> str:
         "Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,"
         "Alignment,MarginL,MarginR,MarginV,Encoding\n"
         f"Style: Default,DejaVu Sans,{CAPTION_SIZE},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
-        "-1,0,0,0,100,100,0,0,1,5,2,2,90,90,560,1\n\n"
+        "-1,0,0,0,100,100,0,0,1,5,2,2,90,90,560,1\n"
+        f"Style: Rank,DejaVu Sans,96,&H0000D6FF,&H000000FF,&H00000000,&H64000000,"
+        "-1,0,0,0,100,100,0,0,1,7,2,8,70,70,330,1\n\n"
         "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n"
     )
     lines = [
         f"Dialogue: 0,{_ts(s)},{_ts(e)},Default,,0,0,0,,{t.upper()}"
         for t, s, e in chunks
     ]
+    # on-screen rank labels (top of the screen), e.g. "#3  VIETNAM" with the value underneath
+    lines += [f"Dialogue: 1,{_ts(s)},{_ts(e)},Rank,,0,0,0,,{t}" for t, s, e in overlays]
     return header + "\n".join(lines) + "\n"
 
 
@@ -288,7 +292,7 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
     if outro.strip():
         segs.append({"text": outro.strip(), "visual": OUTRO_VISUAL})
     used_ids: set = set()
-    seg_videos, seg_audios, all_words = [], [], []
+    seg_videos, seg_audios, all_words, overlays = [], [], [], []
     t = 0.0
 
     for i, seg in enumerate(segs):
@@ -305,6 +309,8 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
             words = _even_words(seg["text"], dur)
         all_words += [(w, a + t, b + t) for w, a, b in words]
         seg_audios.append(mp3)
+        if seg.get("label"):
+            overlays.append((seg["label"], t, t + dur))
 
         raw = workdir / f"clip{i}.mp4"
         img = raw.with_suffix(".jpg")
@@ -357,7 +363,7 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
         out_path.with_suffix(".srt").write_text(build_srt(caption_chunks(all_words, 0, per_chunk=6)), encoding="utf-8")
 
     if BURN_CAPTIONS:
-        (workdir / "subs.ass").write_text(build_ass(caption_chunks(all_words, 0, 3)), encoding="utf-8")
+        (workdir / "subs.ass").write_text(build_ass(caption_chunks(all_words, 0, 3), overlays), encoding="utf-8")
         vcodec = ["-vf", "ass=subs.ass", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p"]
     else:
         vcodec = ["-c:v", "copy"]  # clean video, no text embedded
