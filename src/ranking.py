@@ -36,6 +36,9 @@ Rules:
 - Exactly 5 items, ranks 1 to 5, no ties, no near-ties between #1 and #2. Values are plain numbers in "unit"
   (e.g. "meters", "square kilometers", "people", "percent"). No rounding tricks.
 - Each item has "visual" (1-3 word stock-footage search phrase for that place) and "visual_alt" (simpler, generic).
+- Each item also has "why": ONE short phrase (at most 10 words) explaining what makes this item hold this rank,
+  the real cause behind its measurement (e.g. "Formed in a deep tectonic rift."). Only well-established facts
+  that the cited source supports. NO numbers or digits, no opinions, no claims beyond the cause itself.
 - Do NOT reuse these already-covered topics: %USED%
 - Neutral and factual. No opinions, no politics, no claims beyond the data.
 
@@ -49,7 +52,7 @@ Return ONLY JSON in exactly this shape:
   "unit": "...",
   "order": "desc",
   "surprise": "one sentence: why #1 (or the order) is surprising",
-  "items": [{"rank": 5, "name": "...", "value": 0, "visual": "...", "visual_alt": "..."}],
+  "items": [{"rank": 5, "name": "...", "value": 0, "why": "...", "visual": "...", "visual_alt": "..."}],
   "source": "named dataset or publication, with its year",
   "tags": ["geography", "top 5", "..."],
   "confidence": 1-10
@@ -96,6 +99,16 @@ def validate(d: dict, used_norm: set):
         return "item missing name or visual"
     if len({_norm(by_rank[r]["name"]) for r in by_rank}) != 5:
         return "duplicate names"
+    for r in by_rank:
+        why = str(by_rank[r].get("why", "")).strip()
+        if not why:
+            return f"rank {r}: missing explanation"
+        if len(why.split()) > 14:
+            return f"rank {r}: explanation too long"
+        if re.search(r"\d", why):
+            return f"rank {r}: explanation contains a number"
+        if "did you know" in why.lower():
+            return f"rank {r}: bad explanation"
     if d.get("order") not in ("desc", "asc"):
         return "bad order"
     seq = vals  # rank 1 .. 5
@@ -130,7 +143,7 @@ def build_script(d: dict) -> dict:
     unit = d["unit"].strip()
     unit_say = "percentage points" if unit.lower() == "percent" else unit
     segs = [{
-        "text": f"Did you know? Here are the top 5 {d['criterion']} in {d['scope']}, based on {period_phrase(d['data_period'])}. "
+        "text": f"Here are the top 5 {d['criterion']} in {d['scope']}, based on {period_phrase(d['data_period'])}. "
                 "Number one might surprise you.",
         "visual": "world map", "visual_alt": "globe",
         "label": f"TOP 5\\N{{\\fs58}}{d['criterion'].upper()}",
@@ -138,7 +151,9 @@ def build_script(d: dict) -> dict:
     for r in (5, 4, 3, 2, 1):
         it = by_rank[r]
         lead = "And number one." if r == 1 else f"Number {['', 'one', 'two', 'three', 'four', 'five'][r]}."
-        text = f"{lead} {it['name']}, {human(float(it['value']))} {unit_say}."
+        why = str(it.get("why", "")).strip()
+        why = why if why.endswith((".", "!", "?")) else why + "."
+        text = f"{lead} {it['name']}, {human(float(it['value']))} {unit_say}. {why}"
         if r == 1:
             diff = abs(float(it["value"]) - float(by_rank[2]["value"]))
             text += f" That beats number two, {by_rank[2]['name']}, by about {human(diff)} {unit_say}."
