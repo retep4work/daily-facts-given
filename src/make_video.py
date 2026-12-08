@@ -15,7 +15,7 @@ W, H = 1080, 1920
 MIN_SECONDS = float(os.getenv("MIN_SECONDS") or 30)  # every video lasts at least this long
 MAX_PAD = 4.0  # at most this much silent padding on the ender; longer gaps are fixed by longer scripts instead
 # Spoken + captioned ender added to every video. Set OUTRO_TEXT to "" to disable.
-OUTRO_TEXT = os.getenv("OUTRO_TEXT", "There's always more to the story. Subscribe to Daily Facts Given!")
+OUTRO_TEXT = os.getenv("OUTRO_TEXT", "Subscribe to Daily Facts Given for a new surprising fact every day.")
 OUTRO_VISUAL = os.getenv("OUTRO_VISUAL", "random")  # "random" = a bright, scenic place on Earth; or any search phrase
 MIN_BRIGHTNESS = 70  # ender clips darker than this (0-255) are rejected
 ENDER_PLACES = [
