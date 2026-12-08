@@ -9,8 +9,8 @@ from pathlib import Path
 import edge_tts
 import requests
 
-VOICE = os.getenv("TTS_VOICE", "en-US-GuyNeural")
-RATE = os.getenv("TTS_RATE", "+8%")  # slightly faster = more Shorts-like
+VOICE = os.getenv("TTS_VOICE") or "en-US-GuyNeural"  # change with the repo variable TTS_VOICE
+RATE = os.getenv("TTS_RATE") or "+8%"  # speaking speed, e.g. "+0%" is natural, "+8%" is brisk (repo variable TTS_RATE)
 W, H = 1080, 1920
 MIN_SECONDS = float(os.getenv("MIN_SECONDS") or 30)  # every video lasts at least this long
 MAX_PAD = 4.0  # at most this much silent padding on the ender; longer gaps are fixed by longer scripts instead
@@ -115,7 +115,62 @@ def caption_chunks(words, offset, per_chunk=3):
     return out
 
 
+# ---------- text -> footage concepts ----------
+# When a scene's text mentions one of these ideas, search for what it should LOOK like.
+CONCEPTS = [
+    (r"\b(dry|dryness|driest|arid|drought|parched|barren)\b|\bdeserts?\b", ["desert landscape", "desert dunes", "desert"]),
+    (r"\b(wildfires?|forest fires?|blaze|burned|burning|burnt)\b|\bfires?\b", ["forest fire", "wildfire", "fire"]),
+    (r"\b(borders?|frontiers?|boundar(?:y|ies)|enclaves?|exclaves?)\b", ["border fence", "border sign", "mountain pass"]),
+    (r"\b(floods?|flooded|flooding|rainfall|monsoons?|rains?|rainy|wettest|wet)\b", ["flooded street", "heavy rain", "rain"]),
+    (r"\b(rivers?|deltas?)\b", ["river aerial", "river"]),
+    (r"\b(lakes?)\b", ["lake aerial", "lake"]),
+    (r"\b(seas?|oceans?|coasts?|coastline|shore|bay|straits?)\b", ["coastline aerial", "ocean waves"]),
+    (r"\b(islands?|archipelago|atolls?)\b", ["island aerial", "tropical island"]),
+    (r"\b(mountains?|peaks?|summit|himalayas?|alps)\b", ["mountain peak", "mountains aerial"]),
+    (r"\b(volcano\w*|lava|eruptions?|erupt\w*)\b", ["volcano", "lava"]),
+    (r"\b(glaciers?|ice|icy|frozen|snow|polar|arctic|antarctic\w*)\b", ["glacier", "snow mountains"]),
+    (r"\b(forests?|jungles?|rainforests?|woods)\b", ["forest aerial", "rainforest"]),
+    (r"\b(earthquakes?|quakes?|tectonic|rifts?|faults?)\b", ["canyon aerial", "cracked earth"]),
+    (r"\b(storms?|typhoons?|hurricanes?|cyclones?|tornado\w*)\b", ["storm clouds", "typhoon"]),
+    (r"\b(waterfalls?)\b", ["waterfall"]),
+    (r"\b(canyons?|gorges?|valleys?)\b", ["canyon aerial", "valley aerial"]),
+    (r"\b(cit(?:y|ies)|capitals?|metropolis|downtown|skyline)\b", ["city skyline", "city aerial"]),
+    (r"\b(ports?|harbou?rs?|docks?|ships?|shipping|trade routes?)\b", ["harbor aerial", "cargo ship"]),
+    (r"\b(farm\w*|rice|terraces?|crops?|agricultur\w*)\b", ["farmland aerial", "rice terraces"]),
+    (r"\b(plains?|steppes?|grasslands?|savann?as?|prairies?)\b", ["grassland aerial", "savanna"]),
+    (r"\b(swamps?|wetlands?|marsh\w*|mangroves?)\b", ["wetland aerial", "swamp"]),
+    (r"\b(caves?|caverns?)\b", ["cave"]),
+    (r"\b(maps?|mapped|treaty|treaties)\b", ["old map", "world map"]),
+    (r"\b(empires?|ancient|ruins?|kingdoms?|medieval|colonial)\b", ["ancient ruins", "old town"]),
+    (r"\b(bridges?)\b", ["bridge aerial"]),
+    (r"\b(population|crowded|densely|dense)\b", ["crowded city street", "city crowd"]),
+    (r"\b(roads?|highways?|railways?|trains?)\b", ["highway aerial", "train"]),
+    (r"\b(hot|heat|scorching|hottest)\b", ["desert sun", "heat haze"]),
+    (r"\b(cold|coldest|freezing)\b", ["frozen landscape", "snow storm"]),
+    (r"\b(winds?|windy|windiest)\b", ["wind turbines", "windy field"]),
+]
+_CONCEPTS = [(re.compile(rx, re.I), qs) for rx, qs in CONCEPTS]
+
+
+def concept_queries(text: str, groups: int = 2, per_group: int = 2) -> list:
+    """Footage searches suggested by the scene's own words, earliest-mentioned ideas first."""
+    hits = []
+    for rx, qs in _CONCEPTS:
+        m = rx.search(text)
+        if m:
+            hits.append((m.start(), qs))
+    out = []
+    for _, qs in sorted(hits, key=lambda h: h[0])[:groups]:
+        out += qs[:per_group]
+    return out
+
+
 # ---------- stock footage (Pixabay and/or Pexels, both free APIs) ----------
+def _need(words: list) -> int:
+    """How many query words a clip must match: all of them for short phrases (so 'forest fire' needs fire)."""
+    return max(1, len(words) if len(words) <= 2 else len(words) - 1)
+
+
 def _fetch_pexels(query: str, used_ids: set, dest: Path, require_match: bool = False) -> bool:
     args = dict(headers={"Authorization": os.environ["PEXELS_API_KEY"]},
                 params={"query": query, "orientation": "portrait", "size": "medium", "per_page": 15}, timeout=30)
@@ -134,7 +189,7 @@ def _fetch_pexels(query: str, used_ids: set, dest: Path, require_match: bool = F
         return sum(w in slug for w in words)
 
     best_score = max(score(v) for v in vids)
-    if require_match and best_score == 0:
+    if require_match and best_score < _need(words):
         return False  # nothing on-topic; let the caller try another query or provider
     vid = random.choice([v for v in vids if score(v) == best_score][:3])
     mp4s = [f for f in vid["video_files"] if f.get("file_type") == "video/mp4" and f.get("height")]
@@ -170,7 +225,7 @@ def _fetch_pixabay(query: str, used_ids: set, dest: Path, require_match: bool = 
         return sum(w in tags for w in words)
 
     best_score = max(score(h) for h in hits)
-    if require_match and best_score == 0:
+    if require_match and best_score < _need(words):
         return False  # nothing on-topic; let the caller try another query
     hit = random.choice([h for h in hits if score(h) == best_score][:5])
     # medium is usually 1080p; set PIXABAY_QUALITY=large for sharper (but much bigger) files
@@ -320,9 +375,12 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
         if seg["visual"] == "random":
             ok = fetch_random_place(used_ids, raw)
         else:
-            for q in (seg["visual"], seg.get("visual_alt")):
+            # 1) Gemini's phrase, 2) its simpler synonym, 3) searches derived from the scene's own words
+            for q in dict.fromkeys([seg["visual"], seg.get("visual_alt"), *concept_queries(seg["text"])]):
                 if q and not ok:
                     ok = fetch_clip(q, used_ids, raw, require_match=True)
+                    if ok:
+                        print(f"[video] scene {i + 1}: matched '{q}'")
         for q in FALLBACK_QUERIES:
             if ok:
                 break
