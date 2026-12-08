@@ -90,6 +90,11 @@ Hard rules:
   that matches what THAT segment says (concrete things, e.g. "narrow strait", "camel desert", "rice terraces"),
   and a "visual_alt": a simpler, more generic 1-2 word phrase that stock libraries surely have
   (e.g. "lake aerial", "desert landscape", "mountain river"). Never use abstract words, people's names or brands.
+  VISUAL ALIGNMENT: the footage must show what the segment is ABOUT, as something filmable that stock libraries
+  have. Translate the idea: dry lands or drought -> "desert landscape"; wildfire -> "forest fire"; a border ->
+  "border fence" or "mountain pass"; a flood -> "flooded street"; an old treaty or empire -> "old map" or
+  "ancient ruins". "visual" = the single most important filmable thing in THAT segment (not a country name or
+  a person); "visual_alt" = a simpler synonym.
 - TITLE: under 60 characters, fully accurate to what the script says (no exaggeration, nothing the script
   does not claim). Use the paradox: e.g. "The Wettest Town with No Drinking Water". No hashtags.
 - Prefer odd stories, exceptions and surprising contrasts over plain "biggest / longest / highest" records.
@@ -262,6 +267,11 @@ FINAL PART (55-85 words, 3 or 4 segments):
 Every segment has: "text"; "visual" = a 1-3 word stock VIDEO search phrase matching what THAT segment says;
 "visual_alt" = a simpler, generic 1-2 word phrase stock libraries surely have (e.g. "lake aerial").
 Never use abstract words, people's names or brands in visuals.
+VISUAL ALIGNMENT: the footage must show what the segment is ABOUT, as something filmable that stock libraries
+have. Translate the idea: dry lands or drought -> "desert landscape"; wildfire -> "forest fire"; a border ->
+"border fence" or "mountain pass"; a flood -> "flooded street"; an old treaty or empire -> "old map" or
+"ancient ruins". "visual" = the single most important filmable thing in THAT segment (not a country name or
+a person); "visual_alt" = a simpler synonym.
 
 TITLE: under 52 characters, accurate to the story, built on the paradox (e.g. "The Wettest Town with No
 Drinking Water"), no hashtags, and WITHOUT any "Part" label
