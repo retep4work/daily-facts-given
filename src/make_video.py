@@ -62,7 +62,7 @@ async def _tts(text: str, mp3: Path):
 # ---------- ElevenLabs (optional) ----------
 def _tts_elevenlabs(text: str, mp3: Path):
     """One segment via ElevenLabs. Returns word timings from the character alignment (for captions)."""
-    voice_id = os.environ["ELEVENLABS_VOICE_ID"].strip()
+    voice_id = os.environ["ELEVENLABS_VOICE_ID"].strip().strip("\"'")  # tolerate stray spaces or quotes
     body = {"text": text, "model_id": os.getenv("ELEVENLABS_MODEL") or "eleven_flash_v2_5"}
     speed = os.getenv("ELEVENLABS_SPEED")
     if speed:
@@ -97,7 +97,11 @@ def _tts_elevenlabs(text: str, mp3: Path):
 def synthesize_all(segs: list, workdir: Path) -> list:
     """Voice for every segment of ONE video, always with the same voice: ElevenLabs when configured,
     and if it fails part-way (quota, network) the WHOLE video is redone with the free Edge voice."""
-    if os.getenv("ELEVENLABS_API_KEY") and os.getenv("ELEVENLABS_VOICE_ID"):
+    has_key, has_voice = bool(os.getenv("ELEVENLABS_API_KEY")), bool(os.getenv("ELEVENLABS_VOICE_ID"))
+    if not (has_key and has_voice):
+        print(f"[voice] ElevenLabs skipped: API key {'found' if has_key else 'MISSING'}, "
+              f"voice ID {'found' if has_voice else 'MISSING'}")
+    if has_key and has_voice:
         try:
             out = []
             for i, seg in enumerate(segs):
