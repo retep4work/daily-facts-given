@@ -1,5 +1,6 @@
 """Step 2: turn a script into a captioned 1080x1920 video (voice + stock footage)."""
 import asyncio
+import base64
 import os
 import random
 import re
@@ -56,6 +57,62 @@ async def _tts(text: str, mp3: Path):
                 start = chunk["offset"] / 1e7
                 words.append((chunk["text"], start, start + chunk["duration"] / 1e7))
     return words
+
+
+# ---------- ElevenLabs (optional) ----------
+def _tts_elevenlabs(text: str, mp3: Path):
+    """One segment via ElevenLabs. Returns word timings from the character alignment (for captions)."""
+    voice_id = os.environ["ELEVENLABS_VOICE_ID"].strip()
+    body = {"text": text, "model_id": os.getenv("ELEVENLABS_MODEL") or "eleven_flash_v2_5"}
+    speed = os.getenv("ELEVENLABS_SPEED")
+    if speed:
+        body["voice_settings"] = {"speed": float(speed)}  # 0.7 - 1.2
+    r = requests.post(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps",
+        headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"].strip(), "Content-Type": "application/json"},
+        json=body, timeout=90,
+    )
+    if r.status_code >= 400:
+        raise RuntimeError(f"HTTP {r.status_code} {r.text[:160]}")
+    data = r.json()
+    mp3.write_bytes(base64.b64decode(data["audio_base64"]))
+    al = data.get("alignment") or data.get("normalized_alignment") or {}
+    chars, starts, ends = al.get("characters", []), al.get("character_start_times_seconds", []), al.get("character_end_times_seconds", [])
+    words, cur, w_start, w_end = [], "", None, None
+    for ch, a, b in zip(chars, starts, ends):
+        if ch.isspace():
+            if cur:
+                words.append((cur, w_start, w_end))
+            cur, w_start = "", None
+        else:
+            if not cur:
+                w_start = a
+            cur += ch
+            w_end = b
+    if cur:
+        words.append((cur, w_start, w_end))
+    return words  # empty list -> the caller spreads words evenly instead
+
+
+def synthesize_all(segs: list, workdir: Path) -> list:
+    """Voice for every segment of ONE video, always with the same voice: ElevenLabs when configured,
+    and if it fails part-way (quota, network) the WHOLE video is redone with the free Edge voice."""
+    if os.getenv("ELEVENLABS_API_KEY") and os.getenv("ELEVENLABS_VOICE_ID"):
+        try:
+            out = []
+            for i, seg in enumerate(segs):
+                mp3 = workdir / f"a{i}.mp3"
+                out.append((mp3, _tts_elevenlabs(seg["text"], mp3)))
+            print(f"[voice] ElevenLabs ({sum(len(s['text']) for s in segs)} characters used)")
+            return out
+        except Exception as e:  # noqa: BLE001
+            print(f"[voice] ElevenLabs failed ({e}); using the free Edge voice for this whole video")
+    out = []
+    for i, seg in enumerate(segs):
+        mp3 = workdir / f"a{i}.mp3"
+        out.append((mp3, asyncio.run(_tts(seg["text"], mp3))))
+    print("[voice] Edge TTS (free)")
+    return out
 
 
 def _even_words(text: str, total: float):
@@ -348,10 +405,10 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
     used_ids: set = set()
     seg_videos, seg_audios, all_words, overlays = [], [], [], []
     t = 0.0
+    voices = synthesize_all(segs, workdir)
 
     for i, seg in enumerate(segs):
-        mp3 = workdir / f"a{i}.mp3"
-        words = asyncio.run(_tts(seg["text"], mp3))
+        mp3, words = voices[i]
         dur = duration(mp3)
         if i == len(segs) - 1 and t + dur < MIN_SECONDS:  # safety net: hold the ender a little longer
             extra = min(MIN_SECONDS - (t + dur), MAX_PAD)
