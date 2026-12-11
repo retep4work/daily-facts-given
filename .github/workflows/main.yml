@@ -2,7 +2,10 @@ name: Post a Did You Know Short
 
 on:
   schedule:
-    - cron: "0 4,12 * * *"       # 4:00 AM and 12:00 PM Philippine time (one video per run)
+    # Checks every 2 hours (at :23, away from GitHub's busy top-of-the-hour). The gate job below makes
+    # sure only ONE video is made per slot (slots open at 2:00 AM and 10:00 AM Manila time), so a delayed
+    # or dropped trigger is simply caught up by the next check.
+    - cron: "23 */2 * * *"
       timezone: "Asia/Manila"
   workflow_dispatch:              # lets you run it manually from the Actions tab
     inputs:
@@ -16,7 +19,47 @@ permissions:
   contents: write
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.slot.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: slot
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "schedule" ]; then
+            echo "Manual run - always going ahead."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Slots open at 02:00 and 10:00 Manila time (UTC+8, no daylight saving).
+          now=$(date +%s)
+          last=$(git log -1 --format=%ct -- used_facts.json 2>/dev/null || true)
+          last=${last:-0}
+          local_now=$((now + 8*3600))
+          day_start=$((local_now - local_now % 86400))
+          offset=$((local_now - day_start))
+          if   [ "$offset" -ge 36000 ]; then slot=$((day_start + 36000))
+          elif [ "$offset" -ge 7200 ];  then slot=$((day_start + 7200))
+          else slot=$((day_start - 86400 + 36000)); fi
+          slot_utc=$((slot - 8*3600))
+          echo "last video commit: $last | this slot opened: $slot_utc"
+          if [ "$last" -ge "$slot_utc" ]; then
+            echo "A video was already made in this slot - skipping."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+
   post:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
