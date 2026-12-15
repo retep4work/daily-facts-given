@@ -3,6 +3,7 @@ import json
 import os
 import random
 import re
+import time
 
 import requests
 
@@ -151,29 +152,48 @@ def _list_models() -> list[str]:
     return sorted(set(names), key=sort_key)
 
 
+_bad: set = set()  # models that failed this run (overloaded, timed out, not allowed) - skipped until all have failed
+
+
+def backoff(attempt: int) -> None:
+    """Pause between failed attempts so a temporary Gemini overload can pass."""
+    wait = min(20 * attempt, 60)
+    print(f"[script] waiting {wait}s before trying again")
+    time.sleep(wait)
+
+
 def _call_gemini(prompt: str) -> dict:
     global _candidates, _working
     if _candidates is None:
         listed = [m for m in _list_models() if m != MODEL_ENV]
         _candidates = ([MODEL_ENV] if MODEL_ENV else []) + (listed or FALLBACK_MODELS)
         print("[script] models available to try:", _candidates[:6])
-    order = ([_working] if _working else []) + [m for m in _candidates if m != _working][:6]
+    order = ([_working] if _working else []) + [m for m in _candidates if m != _working][:4]  # cap tries so a Gemini outage cannot eat the 30-minute job limit
+    live = [m for m in order if m not in _bad] or order  # if every model has failed, give them all another go
 
     body = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 1.0, "responseMimeType": "application/json"},
     }
     last = "no models tried"
-    for model in order:
-        resp = requests.post(f"{BASE}/models/{model}:generateContent", headers=_headers(), json=body, timeout=90)
+    for model in live:
+        try:
+            resp = requests.post(f"{BASE}/models/{model}:generateContent", headers=_headers(), json=body, timeout=45)
+        except requests.RequestException as e:  # timeout / connection trouble: move on to the next model
+            last = f"{model}: {type(e).__name__}"
+            print(f"[script] {last}")
+            _bad.add(model)
+            continue
         if resp.status_code == 200:
             _working = model
+            _bad.discard(model)
             text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
             text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
             return json.loads(text)
-        last = f"{model}: HTTP {resp.status_code} {resp.text[:200]}"
+        last = f"{model}: HTTP {resp.status_code} {resp.text[:120]}"
         print(f"[script] {last}")
         if resp.status_code in (400, 403, 404, 429, 500, 503):
+            _bad.add(model)
             continue  # try the next model
         resp.raise_for_status()
     raise requests.RequestException(f"all models failed. Last: {last}")
@@ -218,6 +238,8 @@ def generate(used_topics: list[str]) -> dict:
             data = _call_gemini(prompt)
         except (requests.RequestException, ValueError, KeyError) as e:
             print(f"[script] attempt {attempt}: API/parse error: {e}")
+            if isinstance(e, requests.RequestException) and attempt < 5:
+                backoff(attempt)
             continue
         reason = _valid(data, used_norm)
         if reason:
@@ -353,6 +375,8 @@ def generate_story(used_topics: list[str]) -> dict:
             data = _call_gemini(prompt)
         except (requests.RequestException, ValueError, KeyError) as e:
             print(f"[story] attempt {attempt}: API/parse error: {e}")
+            if isinstance(e, requests.RequestException) and attempt < 5:
+                backoff(attempt)
             continue
         reason = _valid_story(data, used_norm, wanted)
         if reason:
