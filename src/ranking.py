@@ -6,7 +6,9 @@ by this program from that data, so the video says nothing that is not in the dat
 import random
 import re
 
-from generate_script import _call_gemini, _norm
+import requests
+
+from generate_script import _call_gemini, _norm, backoff
 
 CATEGORIES = [
     "land: largest or smallest countries, biggest islands, biggest deserts, longest coastlines",
@@ -174,6 +176,8 @@ def generate_ranking(used_topics: list[str]) -> dict:
             data = _call_gemini(prompt)
         except Exception as e:  # noqa: BLE001
             print(f"[ranking] attempt {attempt}: API/parse error: {e}")
+            if isinstance(e, requests.RequestException) and attempt < 6:
+                backoff(attempt)
             continue
         reason = validate(data, used_norm)
         if reason:
