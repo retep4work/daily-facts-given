@@ -56,14 +56,46 @@ HISTORY_THEMES = [
     "a place far bigger, smaller or different than most people assume",
 ]
 # THEME_SET: geography_history (default) | geography | general
-_SET = os.getenv("THEME_SET", "geography_history").strip().lower()
-THEMES = {"geography": GEOGRAPHY_THEMES, "general": GENERAL_THEMES}.get(_SET, HISTORY_THEMES)
+# THEME_SET: world (default) | geography_history | geography | general
+#   world = geography-history themes PLUS neighbouring topics (climate, nature, cities, earth science, maps, culture),
+#           with NEIGHBOR_SHARE (0-1, default 0.33) of videos taken from the neighbouring topics.
+NEIGHBOR_THEMES = [
+    "a place with a climate paradox (a desert that floods, a rainy place with no fresh water, a hot place with snow)",
+    "a weather extreme tied to one place, and the geography that causes it",
+    "a place where two climates or seasons exist at once",
+    "an animal or plant found in only one tiny place, and why it lives only there",
+    "a natural phenomenon that looks fake but is real (a pink lake, a burning crater, a glowing sea)",
+    "an ecosystem in an impossible place (a forest in a desert, life under ice, life in extreme heat)",
+    "a city built in a seemingly impossible way (on stilts, underground, on water, on a cliff)",
+    "a surprising settlement fact: a huge city with few people, or an empty region next to a crowded one",
+    "a bridge, canal, road or railway that changed a place or defies logic",
+    "how a mountain, canyon, island or lake formed, and why it surprises people",
+    "ground, water or ice doing something unexpected (rivers that flow backwards, lakes that vanish, moving islands)",
+    "an underground or underwater feature most people never see",
+    "a map mistake, lost place or expedition that changed what we know about a region",
+    "a place whose name is misleading or has a surprising origin",
+    "a language, custom or calendar shaped by the geography of a place",
+    "a place with an unusual rule, time zone or tradition because of where it is",
+]
+_SET = os.getenv("THEME_SET", "world").strip().lower()
+THEMES = {"geography": GEOGRAPHY_THEMES, "general": GENERAL_THEMES,
+          "world": HISTORY_THEMES + NEIGHBOR_THEMES}.get(_SET, HISTORY_THEMES)
 
-PROMPT = """You write scripts for a YouTube Shorts channel of GEOGRAPHY facts from around the world
+
+def pick_theme() -> str:
+    """One story angle. In 'world' mode NEIGHBOR_SHARE of the picks come from the neighbouring topics."""
+    if _SET == "world":
+        share = float(os.getenv("NEIGHBOR_SHARE") or 0.33)
+        return random.choice(NEIGHBOR_THEMES if random.random() < share else HISTORY_THEMES)
+    return random.choice(THEMES)
+
+PROMPT = """You write scripts for a YouTube Shorts channel of surprising facts about the world: geography, and the
+climate, nature, cities, history and people shaped by it. Every script is tied to a REAL PLACE.
+Original channel brief: GEOGRAPHY facts from around the world
 (places, landforms, borders, climate, oceans, cities, countries).
 
 Write ONE short script about this geography angle: %THEME% (preferably in/around %REGION%, but choose a different region if it has a stronger TRUE story).
-It must be a genuine geography fact about a real place or feature, not a general trivia item.
+It must be a genuine, verifiable fact about a real place or feature, not general trivia.
 
 PARADOX RULE (most important): build the story around a true PARADOX, two facts about the same place that
 seem to contradict each other, stated in plain concrete words. Our best-performing videos did exactly this.
@@ -81,8 +113,8 @@ Hard rules:
   (a contradiction, an oddity or a striking specific detail). Never open with a vague, generic statement.
   Bad: "Did you know Africa has many deserts?"  Good: "Did you know there is a country with no rivers at all?"
 - Only use well-established, verifiable facts. If unsure, pick a different fact. Never invent numbers.
-- Total narration: 72-95 words (about 28-36 seconds spoken; with the 4-second ender the finished video must last
-  at least 30 seconds). Conversational, punchy, SHORT sentences, no emojis. Use the extra length for one more
+- Total narration: 72-88 words (about 28-34 seconds spoken; with the 5-second ender the finished video lasts
+  33-39 seconds, which is our best-performing length). Conversational, punchy, SHORT sentences, no emojis. Use the extra length for one more
   surprising detail or the 'why', never filler.
 - After the hook, explain the "why" or the twist, and end on the most surprising detail
   (not "like and subscribe"). The video must be COMPLETE: it answers its own hook, with no cliffhanger
@@ -96,8 +128,14 @@ Hard rules:
   "border fence" or "mountain pass"; a flood -> "flooded street"; an old treaty or empire -> "old map" or
   "ancient ruins". "visual" = the single most important filmable thing in THAT segment (not a country name or
   a person); "visual_alt" = a simpler synonym.
-- TITLE: under 60 characters, fully accurate to what the script says (no exaggeration, nothing the script
-  does not claim). Use the paradox: e.g. "The Wettest Town with No Drinking Water". No hashtags.
+- TITLE: under 60 characters, fully accurate to what the script says (nothing the script does not claim).
+  Use a plain statement built on the paradox in the pattern "The [thing] That/With [contradiction]".
+  Our best titles: "The 10-Foot Lake That Became a 1,300-Foot Bay", "The Hyper-Arid Desert With Over 100 Lakes",
+  "The Coldest Town That Hit 100 Degrees", "The World's Most Isolated Island Belongs to Norway".
+  A "Why ...?" title is also fine when the paradox is the answer (e.g. "Why Denali Is Taller Than Mount Everest?").
+  No sensational words (gold, secret, deadly, shocking) unless that is literally what the source says. No hashtags.
+- TENSION TEST: the two facts must clash in plain sight. If the "why" would not surprise a viewer, pick another
+  story. Rate it in "tension" (1-10, be honest; below 7 means choose again).
 - Prefer odd stories, exceptions and surprising contrasts over plain "biggest / longest / highest" records.
 - Do NOT reuse any of these already-covered topics: %USED%
 
@@ -109,6 +147,7 @@ Return ONLY JSON in exactly this shape:
   "segments": [{"text": "...", "visual": "...", "visual_alt": "..."}],
   "source": "name of a reliable source/Wikipedia article where this can be verified",
   "tags": ["fact", "..."],
+  "tension": 1-10 (how strongly the two facts clash),
   "confidence": 1-10 (how sure you are the fact is accurate)
 }"""
 
@@ -209,7 +248,7 @@ def _valid(d: dict, used_norm: set) -> str | None:
     if not segs[0]["text"].strip().lower().startswith("did you know"):
         return "does not start with 'Did you know'"
     words = sum(len(s["text"].split()) for s in segs)
-    if not 70 <= words <= 100:
+    if not 70 <= words <= 92:
         return f"bad length ({words} words)"
     first_sentence = re.split(r"(?<=[.?!])\s", segs[0]["text"].strip())[0]
     if len(first_sentence.split()) > 22:
@@ -220,6 +259,8 @@ def _valid(d: dict, used_norm: set) -> str | None:
         return "duplicate topic"
     if len(str(d.get("paradox", "")).strip()) < 15:
         return "no paradox stated"
+    if float(d.get("tension", 0)) < 7:
+        return "tension too low"
     if float(d.get("confidence", 0)) < 8:
         return "low confidence"
     return None
@@ -230,7 +271,7 @@ def generate(used_topics: list[str]) -> dict:
     recent = ", ".join(used_topics[-60:]) or "none yet"
     for attempt in range(1, 6):
         prompt = (
-            PROMPT.replace("%THEME%", random.choice(THEMES))
+            PROMPT.replace("%THEME%", pick_theme())
             .replace("%REGION%", random.choice(REGIONS))
             .replace("%USED%", recent)
         ) + _nasa_hint()
@@ -249,7 +290,8 @@ def generate(used_topics: list[str]) -> dict:
     raise RuntimeError("Could not generate a valid script after 5 attempts")
 
 
-STORY_PROMPT = """You write multi-part scripts for a YouTube Shorts channel of GEOGRAPHY + HISTORY stories from around the world.
+STORY_PROMPT = """You write multi-part scripts for a YouTube Shorts channel of GEOGRAPHY, HISTORY and NATURE stories from around the world.
+Every story is tied to a REAL PLACE.
 
 Write ONE story about this angle: %THEME% (preferably in/around %REGION%, but choose a different region if it has a stronger TRUE story).
 %PARTS_RULE%
@@ -295,8 +337,9 @@ have. Translate the idea: dry lands or drought -> "desert landscape"; wildfire -
 "ancient ruins". "visual" = the single most important filmable thing in THAT segment (not a country name or
 a person); "visual_alt" = a simpler synonym.
 
-TITLE: under 52 characters, accurate to the story, built on the paradox (e.g. "The Wettest Town with No
-Drinking Water"), no hashtags, and WITHOUT any "Part" label
+TITLE: under 52 characters, accurate to the story, a plain statement built on the paradox in the pattern
+"The [thing] That/With [contradiction]" (e.g. "The Wettest Town with No Drinking Water"), no sensational
+words, no hashtags, and WITHOUT any "Part" label
 (the app adds "(Part 1)", "(Part 2)" ... itself).
 Do NOT reuse any of these already-covered topics: %USED%
 
@@ -366,7 +409,7 @@ def generate_story(used_topics: list[str]) -> dict:
     recent = ", ".join(used_topics[-60:]) or "none yet"
     for attempt in range(1, 6):
         prompt = (
-            STORY_PROMPT.replace("%THEME%", random.choice(THEMES))
+            STORY_PROMPT.replace("%THEME%", pick_theme())
             .replace("%REGION%", random.choice(REGIONS))
             .replace("%PARTS_RULE%", rule)
             .replace("%USED%", recent)
