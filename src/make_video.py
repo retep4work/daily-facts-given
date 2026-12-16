@@ -13,6 +13,7 @@ import requests
 VOICE = os.getenv("TTS_VOICE") or "en-US-GuyNeural"  # change with the repo variable TTS_VOICE
 RATE = os.getenv("TTS_RATE") or "+8%"  # speaking speed, e.g. "+0%" is natural, "+8%" is brisk (repo variable TTS_RATE)
 W, H = 1080, 1920
+FOLLOW_TEXT = os.getenv("FOLLOW_TEXT", "Follow @dailyfactsgiven for daily facts")  # brief on-screen label mid-video; "" turns it off
 MIN_SECONDS = float(os.getenv("MIN_SECONDS") or 30)  # every video lasts at least this long
 MAX_PAD = 4.0  # at most this much silent padding on the ender; longer gaps are fixed by longer scripts instead
 # Spoken + captioned ender added to every video. Set OUTRO_TEXT to "" to disable.
@@ -131,7 +132,7 @@ def _ts(sec: float) -> str:
     return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
 
 
-def build_ass(chunks: list[tuple[str, float, float]], overlays=()) -> str:
+def build_ass(chunks: list[tuple[str, float, float]], overlays=(), follow=()) -> str:
     header = (
         "[Script Info]\nScriptType: v4.00+\n"
         f"PlayResX: {W}\nPlayResY: {H}\nWrapStyle: 0\n\n"
@@ -142,7 +143,9 @@ def build_ass(chunks: list[tuple[str, float, float]], overlays=()) -> str:
         f"Style: Default,DejaVu Sans,{CAPTION_SIZE},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
         "-1,0,0,0,100,100,0,0,1,5,2,2,90,90,560,1\n"
         f"Style: Rank,DejaVu Sans,96,&H0000D6FF,&H000000FF,&H00000000,&H64000000,"
-        "-1,0,0,0,100,100,0,0,1,7,2,8,70,70,330,1\n\n"
+        "-1,0,0,0,100,100,0,0,1,7,2,8,70,70,330,1\n"
+        "Style: Follow,DejaVu Sans,52,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
+        "-1,0,0,0,100,100,0,0,1,5,2,8,70,70,200,1\n\n"
         "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n"
     )
     lines = [
@@ -151,6 +154,7 @@ def build_ass(chunks: list[tuple[str, float, float]], overlays=()) -> str:
     ]
     # on-screen rank labels (top of the screen), e.g. "#3  VIETNAM" with the value underneath
     lines += [f"Dialogue: 1,{_ts(s)},{_ts(e)},Rank,,0,0,0,,{t}" for t, s, e in overlays]
+    lines += [f"Dialogue: 2,{_ts(s)},{_ts(e)},Follow,,0,0,0,,{t}" for t, s, e in follow]
     return header + "\n".join(lines) + "\n"
 
 
@@ -480,8 +484,13 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
     if not BURN_CAPTIONS:
         out_path.with_suffix(".srt").write_text(build_srt(caption_chunks(all_words, 0, per_chunk=6)), encoding="utf-8")
 
+    follow = []
+    if FOLLOW_TEXT.strip() and t >= 15:  # a 3-second reminder at ~55% of the video, before most viewers swipe away
+        f_start = round(t * 0.55, 2)
+        follow = [(FOLLOW_TEXT.strip(), f_start, round(f_start + 3.0, 2))]
+
     if BURN_CAPTIONS:
-        (workdir / "subs.ass").write_text(build_ass(caption_chunks(all_words, 0, 3), overlays), encoding="utf-8")
+        (workdir / "subs.ass").write_text(build_ass(caption_chunks(all_words, 0, 3), overlays, follow), encoding="utf-8")
         vcodec = ["-vf", "ass=subs.ass", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p"]
     else:
         vcodec = ["-c:v", "copy"]  # clean video, no text embedded
