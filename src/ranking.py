@@ -38,7 +38,7 @@ Rules:
 - Exactly 5 items, ranks 1 to 5, no ties, no near-ties between #1 and #2. Values are plain numbers in "unit"
   (e.g. "meters", "square kilometers", "people", "percent"). No rounding tricks.
 - Each item has "visual" (1-3 word stock-footage search phrase for that place) and "visual_alt" (simpler, generic).
-- Each item also has "why": ONE short phrase (at most 10 words) explaining what makes this item hold this rank,
+- Each item also has "why": ONE very short phrase (at most 7 words) explaining what makes this item hold this rank,
   the real cause behind its measurement (e.g. "Formed in a deep tectonic rift."). Only well-established facts
   that the cited source supports. NO numbers or digits, no opinions, no claims beyond the cause itself.
 - Do NOT reuse these already-covered topics: %USED%
@@ -47,7 +47,7 @@ Rules:
 Return ONLY JSON in exactly this shape:
 {
   "topic": "3-6 word topic label",
-  "title": "starts with 'Top 5', accurate, under 56 characters, no hashtags",
+  "title": "a curiosity QUESTION about the #1 (e.g. 'Which Country Has the Most Land Borders in the Middle East?'), accurate, under 56 characters, ends with ?, no hashtags",
   "criterion": "...",
   "scope": "...",
   "data_period": "2023",
@@ -105,7 +105,7 @@ def validate(d: dict, used_norm: set):
         why = str(by_rank[r].get("why", "")).strip()
         if not why:
             return f"rank {r}: missing explanation"
-        if len(why.split()) > 14:
+        if len(why.split()) > 9:
             return f"rank {r}: explanation too long"
         if re.search(r"\d", why):
             return f"rank {r}: explanation contains a number"
@@ -130,7 +130,7 @@ def validate(d: dict, used_norm: set):
     if len(str(d.get("surprise", "")).strip()) < 15:
         return "no surprise stated"
     title = d.get("title", "")
-    if not title.lower().startswith("top 5") or len(title) > 56 or "#" in title:
+    if not title.endswith("?") or len(title) > 56 or "#" in title:
         return "bad title"
     if _norm(d.get("topic", "")) in used_norm:
         return "duplicate topic"
@@ -158,7 +158,7 @@ def build_script(d: dict) -> dict:
         text = f"{lead} {it['name']}, {human(float(it['value']))} {unit_say}. {why}"
         if r == 1:
             diff = abs(float(it["value"]) - float(by_rank[2]["value"]))
-            text += f" That beats number two, {by_rank[2]['name']}, by about {human(diff)} {unit_say}."
+            text += f" That beats number two by about {human(diff)} {unit_say}."
         segs.append({
             "text": text, "visual": it["visual"], "visual_alt": it.get("visual_alt", ""),
             "label": f"#{r}  {it['name'].upper()}\\N{{\\fs58\\c&HFFFFFF&}}{human(float(it['value']))} {unit_say}",
