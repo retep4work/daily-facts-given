@@ -9,6 +9,9 @@ import requests
 
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 MODEL_ENV = os.getenv("GEMINI_MODEL", "").strip()  # optional: force a specific model
+# Last-resort model: always tried at the end of every attempt, even when the newer models are overloaded or
+# out of quota (lite models usually have the most spare capacity).
+FALLBACK_MODEL = (os.getenv("GEMINI_FALLBACK_MODEL") or "gemini-3.5-flash-lite").strip()
 FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash"]
 _NOT_TEXT = ("tts", "image", "live", "audio", "transcribe", "translate", "robotics",
              "computer", "omni", "embedding", "imagen", "veo", "lyria")
@@ -207,7 +210,12 @@ def _call_gemini(prompt: str) -> dict:
         listed = [m for m in _list_models() if m != MODEL_ENV]
         _candidates = ([MODEL_ENV] if MODEL_ENV else []) + (listed or FALLBACK_MODELS)
         print("[script] models available to try:", _candidates[:6])
-    order = ([_working] if _working else []) + [m for m in _candidates if m != _working][:4]  # cap tries so a Gemini outage cannot eat the 30-minute job limit
+    # Up to 3 main models, then the fallback model ALWAYS last (cap keeps an outage inside the 30-minute job limit)
+    others = [m for m in _candidates if m != FALLBACK_MODEL]
+    if _working == FALLBACK_MODEL:
+        order = [FALLBACK_MODEL] + others[:3]
+    else:
+        order = ([_working] if _working else []) + [m for m in others if m != _working][:3] + [FALLBACK_MODEL]
     live = [m for m in order if m not in _bad] or order  # if every model has failed, give them all another go
 
     body = {
@@ -217,7 +225,8 @@ def _call_gemini(prompt: str) -> dict:
     last = "no models tried"
     for model in live:
         try:
-            resp = requests.post(f"{BASE}/models/{model}:generateContent", headers=_headers(), json=body, timeout=45)
+            resp = requests.post(f"{BASE}/models/{model}:generateContent", headers=_headers(), json=body,
+                                 timeout=60 if model == FALLBACK_MODEL else 40)  # the last resort gets more patience
         except requests.RequestException as e:  # timeout / connection trouble: move on to the next model
             last = f"{model}: {type(e).__name__}"
             print(f"[script] {last}")
