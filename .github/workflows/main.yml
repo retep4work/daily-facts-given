@@ -88,6 +88,8 @@ jobs:
           STORY_PARTS: ${{ vars.STORY_PARTS || 'auto' }}
           THEME_SET: ${{ vars.THEME_SET || 'world' }}
           NEIGHBOR_SHARE: ${{ vars.NEIGHBOR_SHARE || '0.33' }}
+          FAMOUS_SHARE: ${{ vars.FAMOUS_SHARE || '0.25' }}
+          VISION_CHECK: ${{ vars.VISION_CHECK || '0' }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID || secrets.ELEVENLABS_VOICE_ID }}
           ELEVENLABS_MODEL: ${{ vars.ELEVENLABS_MODEL || 'eleven_flash_v2_5' }}
