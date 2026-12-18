@@ -80,17 +80,49 @@ NEIGHBOR_THEMES = [
     "a language, custom or calendar shaped by the geography of a place",
     "a place with an unusual rule, time zone or tradition because of where it is",
 ]
+# Famous places: a world-famous landmark plus a TRUE twist that contradicts what people assume.
+FAMOUS_THEMES = [
+    "a famous landmark and the surprising true fact that contradicts what most people believe about it",
+    "a famous landmark's hidden or little-known feature (an underground level, a secret room, an original colour)",
+    "how a famous landmark changed over time (its colour, height, shape or location)",
+    "a famous city or landmark that is sinking, moving, shrinking or growing",
+    "a famous place that was almost never built, or almost destroyed",
+    "a famous natural wonder and what makes it far stranger than its postcard image",
+    "a famous bridge, tower or monument and the engineering trick that keeps it standing",
+    "a world-famous place that is not where most people think it is (a misplaced name, border or capital)",
+    "a famous myth about a landmark that is false (and what is actually true)",
+    "a famous place and a record it holds that surprises people",
+]
 _SET = os.getenv("THEME_SET", "world").strip().lower()
 THEMES = {"geography": GEOGRAPHY_THEMES, "general": GENERAL_THEMES,
           "world": HISTORY_THEMES + NEIGHBOR_THEMES}.get(_SET, HISTORY_THEMES)
 
 
-def pick_theme() -> str:
-    """One story angle. In 'world' mode NEIGHBOR_SHARE of the picks come from the neighbouring topics."""
+def pick_theme(allow_famous: bool = True) -> str:
+    """One story angle. In 'world' mode: FAMOUS_SHARE (default 0.25) famous places, then NEIGHBOR_SHARE of the
+    rest from the neighbouring topics, otherwise geography-history."""
     if _SET == "world":
+        if allow_famous and random.random() < float(os.getenv("FAMOUS_SHARE") or 0.25):
+            return random.choice(FAMOUS_THEMES)
         share = float(os.getenv("NEIGHBOR_SHARE") or 0.33)
         return random.choice(NEIGHBOR_THEMES if random.random() < share else HISTORY_THEMES)
     return random.choice(THEMES)
+
+
+def _famous_hint(theme: str) -> str:
+    """Extra rules, only when the angle is a famous place."""
+    if theme not in FAMOUS_THEMES:
+        return ""
+    return """
+FAMOUS PLACE RULES (this story is about a world-famous place):
+- Add a top-level JSON field "place": the exact, common name of the place (e.g. "Venice", "Eiffel Tower").
+  The place name MUST appear in the very first sentence.
+- The twist must CONTRADICT a common belief, and be true. Many popular "facts" about landmarks are folklore:
+  state only what a reliable source supports, and prefer the myth-versus-truth angle.
+- Every scene that shows the place must put the place name in its "visual" (e.g. "Venice canal", "Venice gondola").
+  Use DAYTIME wording only: never "night", "lights" or "illuminated" in any visual.
+- No claims about light shows, logos, brands or artworks displayed at the place."""
+
 
 PROMPT = """You write scripts for a YouTube Shorts channel of surprising facts about the world: geography, and the
 climate, nature, cities, history and people shaped by it. Every script is tied to a REAL PLACE.
@@ -197,6 +229,28 @@ def _list_models() -> list[str]:
 _bad: set = set()  # models that failed this run (overloaded, timed out, not allowed) - skipped until all have failed
 
 
+def check_frame(image_path: str, place: str):
+    """Ask the lite model whether a video frame shows `place`. Returns True / False, or None if unsure or on
+    any error (the caller then keeps the clip). Uses one small request."""
+    import base64
+    try:
+        data = base64.b64encode(open(image_path, "rb").read()).decode()
+        prompt = (f'Does this picture show {place}, or look like it? Reply ONLY with JSON: '
+                  '{"matches": true/false, "confidence": 1-10}. Say false only if it clearly shows somewhere else.')
+        resp = requests.post(
+            f"{BASE}/models/{FALLBACK_MODEL}:generateContent", headers=_headers(), timeout=40,
+            json={"contents": [{"parts": [{"inline_data": {"mime_type": "image/jpeg", "data": data}}, {"text": prompt}]}],
+                  "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}})
+        if resp.status_code != 200:
+            return None
+        out = json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
+        if out.get("matches") is False and float(out.get("confidence", 0)) >= 7:
+            return False
+        return True if out.get("matches") else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def backoff(attempt: int) -> None:
     """Pause between failed attempts so a temporary Gemini overload can pass."""
     wait = min(20 * attempt, 60)
@@ -247,7 +301,7 @@ def _call_gemini(prompt: str) -> dict:
     raise requests.RequestException(f"all models failed. Last: {last}")
 
 
-def _valid(d: dict, used_norm: set) -> str | None:
+def _valid(d: dict, used_norm: set, need_place: bool = False) -> str | None:
     """Return None if OK, otherwise the reason it was rejected."""
     segs = d.get("segments") or []
     if not 3 <= len(segs) <= 5:
@@ -264,6 +318,11 @@ def _valid(d: dict, used_norm: set) -> str | None:
         return "hook too long"
     if len(d.get("title", "")) > 70 or "#" in d.get("title", ""):
         return "bad title"
+    place = str(d.get("place", "")).strip()
+    if need_place and not place:
+        return "famous-place story has no 'place' field"
+    if place and place.lower() not in segs[0]["text"].lower():
+        return "place not named in the first sentence"
     if _norm(d.get("topic", "")) in used_norm:
         return "duplicate topic"
     if len(str(d.get("paradox", "")).strip()) < 15:
@@ -279,11 +338,12 @@ def generate(used_topics: list[str]) -> dict:
     used_norm = {_norm(t) for t in used_topics}
     recent = ", ".join(used_topics[-60:]) or "none yet"
     for attempt in range(1, 6):
+        theme = pick_theme()
         prompt = (
-            PROMPT.replace("%THEME%", pick_theme())
+            PROMPT.replace("%THEME%", theme)
             .replace("%REGION%", random.choice(REGIONS))
             .replace("%USED%", recent)
-        ) + _nasa_hint()
+        ) + _nasa_hint() + _famous_hint(theme)
         try:
             data = _call_gemini(prompt)
         except (requests.RequestException, ValueError, KeyError) as e:
@@ -291,7 +351,7 @@ def generate(used_topics: list[str]) -> dict:
             if isinstance(e, requests.RequestException) and attempt < 5:
                 backoff(attempt)
             continue
-        reason = _valid(data, used_norm)
+        reason = _valid(data, used_norm, need_place=theme in FAMOUS_THEMES)
         if reason:
             print(f"[script] attempt {attempt}: rejected ({reason})")
             continue
@@ -418,7 +478,7 @@ def generate_story(used_topics: list[str]) -> dict:
     recent = ", ".join(used_topics[-60:]) or "none yet"
     for attempt in range(1, 6):
         prompt = (
-            STORY_PROMPT.replace("%THEME%", pick_theme())
+            STORY_PROMPT.replace("%THEME%", pick_theme(allow_famous=False))
             .replace("%REGION%", random.choice(REGIONS))
             .replace("%PARTS_RULE%", rule)
             .replace("%USED%", recent)
