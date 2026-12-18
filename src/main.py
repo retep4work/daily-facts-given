@@ -111,7 +111,8 @@ def run_single(used):
 
     title = script["title"].replace("#Shorts", "").strip()
     description = make_description(narration, script["source"], script["tags"], credits=credits)
-    tags = list(dict.fromkeys(script["tags"] + ["Shorts", "did you know", "geography", "geography facts", "world facts"]))
+    tags = list(dict.fromkeys(script["tags"] + ["Shorts", "did you know", "geography", "geography facts", "world facts"]
+                              + ([script["place"]] if script.get("place") else [])))
     video_id = post_video(video, title, description, tags, publish_time(), thumb)
     save(used, {"topic": script["topic"], "title": title, "video_id": video_id})
 
