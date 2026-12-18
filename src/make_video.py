@@ -13,6 +13,7 @@ import requests
 VOICE = os.getenv("TTS_VOICE") or "en-US-GuyNeural"  # change with the repo variable TTS_VOICE
 RATE = os.getenv("TTS_RATE") or "+8%"  # speaking speed, e.g. "+0%" is natural, "+8%" is brisk (repo variable TTS_RATE)
 W, H = 1080, 1920
+VISION_CHECK = os.getenv("VISION_CHECK", "0") == "1"  # 1 = ask Gemini whether place-specific clips really show the place
 FOLLOW_TEXT = os.getenv("FOLLOW_TEXT", "Follow @dailyfactsgiven for daily facts")  # brief on-screen label mid-video; "" turns it off
 MIN_SECONDS = float(os.getenv("MIN_SECONDS") or 30)  # every video lasts at least this long
 MAX_PAD = 4.0  # at most this much silent padding on the ender; longer gaps are fixed by longer scripts instead
@@ -402,10 +403,21 @@ def fetch_random_place(used_ids: set, dest: Path) -> bool:
     return False
 
 
+def _looks_like(raw: Path, place: str, frame: Path) -> bool:
+    """Optional: grab one frame and ask Gemini if it shows the named place. Keeps the clip when unsure."""
+    try:
+        run(["ffmpeg", "-y", "-ss", "1", "-i", str(raw), "-frames:v", "1", "-vf", "scale=640:-1", str(frame)])
+        from generate_script import check_frame
+        return check_frame(str(frame), place) is not False
+    except Exception:  # noqa: BLE001
+        return True
+
+
 # ---------- main builder ----------
 def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | None = None) -> float:
     workdir.mkdir(parents=True, exist_ok=True)
     CREDITS.clear()
+    place = str(script.get("place") or "").strip()  # set for famous-place stories
     segs = list(script["segments"])
     outro = OUTRO_TEXT if outro_text is None else outro_text
     if outro.strip():
@@ -439,6 +451,23 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
         ok = False
         if seg["visual"] == "random":
             ok = fetch_random_place(used_ids, raw)
+        elif place and place.lower() in seg["visual"].lower():
+            # A scene that SHOWS the famous place: only clips tagged with that place, never another city's footage.
+            qs = [seg["visual"], f"{place} landmark", f"{place} aerial", place]
+            for q in dict.fromkeys(q for q in qs if not re.search(r"night|lights|illuminat", q, re.I)):
+                if ok:
+                    break
+                ok = fetch_clip(q, used_ids, raw, require_match=True)
+                if ok and VISION_CHECK and not _looks_like(raw, place, workdir / f"frame{i}.jpg"):
+                    print(f"[video] scene {i + 1}: clip for '{q}' does not look like {place}; trying another")
+                    ok = False
+                if ok:
+                    print(f"[video] scene {i + 1}: matched '{q}' (place scene)")
+            if not ok:  # neutral picture rather than another city
+                for q in ("world map travel", "earth from space"):
+                    ok = ok or fetch_clip(q, used_ids, raw)
+                if ok:
+                    print(f"[video] scene {i + 1}: no clip of {place}; used a neutral map/Earth clip")
         else:
             # 1) Gemini's phrase, 2) its simpler synonym, 3) searches derived from the scene's own words
             for q in dict.fromkeys([seg["visual"], seg.get("visual_alt"), *concept_queries(seg["text"])]):
@@ -450,6 +479,11 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
             if ok:
                 break
             ok = fetch_clip(q, used_ids, raw)
+        if not ok:  # last resort: allow re-using a clip already used in this video rather than failing the whole run
+            for q in FALLBACK_QUERIES:
+                ok = ok or fetch_clip(q, set(), raw)
+            if ok:
+                print(f"[video] scene {i + 1}: nothing new found; re-used a generic clip")
         if not ok:
             raise RuntimeError(f"No stock clip found for '{seg['visual']}'")
 
