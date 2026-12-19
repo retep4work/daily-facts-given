@@ -13,12 +13,15 @@ import requests
 VOICE = os.getenv("TTS_VOICE") or "en-US-GuyNeural"  # change with the repo variable TTS_VOICE
 RATE = os.getenv("TTS_RATE") or "+8%"  # speaking speed, e.g. "+0%" is natural, "+8%" is brisk (repo variable TTS_RATE)
 W, H = 1080, 1920
+ENDER_RATE = os.getenv("ENDER_RATE") or "+0%"  # the ender is read at a calmer pace than the narration
+ENDER_PAUSE = float(os.getenv("ENDER_PAUSE") or 0.4)  # seconds of silence before the ender
+TARGET_DB = -20.0  # every voice segment is levelled to this average volume
 VISION_CHECK = os.getenv("VISION_CHECK", "0") == "1"  # 1 = ask Gemini whether place-specific clips really show the place
 FOLLOW_TEXT = os.getenv("FOLLOW_TEXT", "Follow @dailyfactsgiven for daily facts")  # brief on-screen label mid-video; "" turns it off
 MIN_SECONDS = float(os.getenv("MIN_SECONDS") or 30)  # every video lasts at least this long
 MAX_PAD = 4.0  # at most this much silent padding on the ender; longer gaps are fixed by longer scripts instead
 # Spoken + captioned ender added to every video. Set OUTRO_TEXT to "" to disable.
-OUTRO_TEXT = os.getenv("OUTRO_TEXT", "Subscribe to Daily Facts Given for a new surprising fact every day.")
+OUTRO_TEXT = os.getenv("OUTRO_TEXT", "Subscribe to Daily Facts Given, for a new surprising fact every day.")
 OUTRO_VISUAL = os.getenv("OUTRO_VISUAL", "random")  # "random" = a bright, scenic place on Earth; or any search phrase
 MIN_BRIGHTNESS = 70  # ender clips darker than this (0-255) are rejected
 ENDER_PLACES = [
@@ -45,11 +48,12 @@ def duration(path: Path) -> float:
 
 
 # ---------- voice ----------
-async def _tts(text: str, mp3: Path):
+async def _tts(text: str, mp3: Path, rate: str | None = None):
+    rate = rate or RATE
     try:
-        comm = edge_tts.Communicate(text, VOICE, rate=RATE, boundary="WordBoundary")
+        comm = edge_tts.Communicate(text, VOICE, rate=rate, boundary="WordBoundary")
     except TypeError:  # older edge-tts without the boundary argument
-        comm = edge_tts.Communicate(text, VOICE, rate=RATE)
+        comm = edge_tts.Communicate(text, VOICE, rate=rate)
     words = []
     with open(mp3, "wb") as f:
         async for chunk in comm.stream():
@@ -96,6 +100,47 @@ def _tts_elevenlabs(text: str, mp3: Path):
     return words  # empty list -> the caller spreads words evenly instead
 
 
+def _normalize(mp3: Path) -> None:
+    """Bring a voice segment to the same average loudness, so the ender is never quieter than the narration."""
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(mp3), "-af", "volumedetect", "-f", "null", "-"],
+                           capture_output=True, text=True)
+        m = re.search(r"mean_volume:\s*(-?[0-9.]+) dB", r.stderr)
+        if not m:
+            return
+        gain = max(-6.0, min(10.0, TARGET_DB - float(m.group(1))))
+        if abs(gain) < 0.7:
+            return
+        tmp = mp3.with_name(mp3.stem + "_n.mp3")
+        run(["ffmpeg", "-y", "-i", str(mp3), "-af", f"volume={gain:.1f}dB,alimiter=limit=0.95",
+             "-c:a", "libmp3lame", str(tmp)])
+        tmp.replace(mp3)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _add_pause(mp3: Path, words: list, pause: float) -> list:
+    """Silence before a segment (used for the ender); returns the word timings shifted to match."""
+    try:
+        ms = int(pause * 1000)
+        tmp = mp3.with_name(mp3.stem + "_p.mp3")
+        run(["ffmpeg", "-y", "-i", str(mp3), "-af", f"adelay={ms}|{ms}", "-c:a", "libmp3lame", str(tmp)])
+        tmp.replace(mp3)
+        return [(w, a + pause, b + pause) for w, a, b in words]
+    except Exception:  # noqa: BLE001
+        return words
+
+
+def _finish(out: list, segs: list) -> list:
+    res = []
+    for (mp3, words), seg in zip(out, segs):
+        _normalize(mp3)  # level first, so the added silence below cannot skew the measurement
+        if seg.get("ender") and ENDER_PAUSE > 0:
+            words = _add_pause(mp3, words, ENDER_PAUSE)
+        res.append((mp3, words))
+    return res
+
+
 def synthesize_all(segs: list, workdir: Path) -> list:
     """Voice for every segment of ONE video, always with the same voice: ElevenLabs when configured,
     and if it fails part-way (quota, network) the WHOLE video is redone with the free Edge voice."""
@@ -110,15 +155,15 @@ def synthesize_all(segs: list, workdir: Path) -> list:
                 mp3 = workdir / f"a{i}.mp3"
                 out.append((mp3, _tts_elevenlabs(seg["text"], mp3)))
             print(f"[voice] ElevenLabs ({sum(len(s['text']) for s in segs)} characters used)")
-            return out
+            return _finish(out, segs)
         except Exception as e:  # noqa: BLE001
             print(f"[voice] ElevenLabs failed ({e}); using the free Edge voice for this whole video")
     out = []
     for i, seg in enumerate(segs):
         mp3 = workdir / f"a{i}.mp3"
-        out.append((mp3, asyncio.run(_tts(seg["text"], mp3))))
+        out.append((mp3, asyncio.run(_tts(seg["text"], mp3, rate=ENDER_RATE if seg.get("ender") else None))))
     print("[voice] Edge TTS (free)")
-    return out
+    return _finish(out, segs)
 
 
 def _even_words(text: str, total: float):
@@ -421,7 +466,7 @@ def build_video(script: dict, workdir: Path, out_path: Path, outro_text: str | N
     segs = list(script["segments"])
     outro = OUTRO_TEXT if outro_text is None else outro_text
     if outro.strip():
-        segs.append({"text": outro.strip(), "visual": OUTRO_VISUAL})
+        segs.append({"text": outro.strip(), "visual": OUTRO_VISUAL, "ender": True})
     used_ids: set = set()
     seg_videos, seg_audios, all_words, overlays = [], [], [], []
     t = 0.0
