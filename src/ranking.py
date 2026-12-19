@@ -8,7 +8,7 @@ import re
 
 import requests
 
-from generate_script import _call_gemini, _norm, backoff
+from generate_script import GEMINI_DOWN, _call_gemini, _norm, backoff, feedback_for
 
 CATEGORIES = [
     "land: largest or smallest countries, biggest islands, biggest deserts, longest coastlines",
@@ -169,19 +169,25 @@ def build_script(d: dict) -> dict:
 def generate_ranking(used_topics: list[str]) -> dict:
     used_norm = {_norm(t) for t in used_topics}
     recent = ", ".join(used_topics[-60:]) or "none yet"
+    feedback, api_fail = "", 0
     for attempt in range(1, 7):
         prompt = (RANK_PROMPT.replace("%CATEGORY%", random.choice(CATEGORIES))
-                  .replace("%SCOPE%", random.choice(SCOPES)).replace("%USED%", recent))
+                  .replace("%SCOPE%", random.choice(SCOPES)).replace("%USED%", recent)) + feedback
         try:
             data = _call_gemini(prompt)
         except Exception as e:  # noqa: BLE001
             print(f"[ranking] attempt {attempt}: API/parse error: {e}")
-            if isinstance(e, requests.RequestException) and attempt < 6:
-                backoff(attempt)
+            if isinstance(e, requests.RequestException):
+                api_fail += 1
+                if api_fail >= 3:
+                    raise RuntimeError(GEMINI_DOWN)
+                if attempt < 6:
+                    backoff(attempt)
             continue
         reason = validate(data, used_norm)
         if reason:
             print(f"[ranking] attempt {attempt}: rejected ({reason})")
+            feedback = feedback_for(reason)
             continue
         return data
     raise RuntimeError("Could not generate a valid ranking after 6 attempts")
