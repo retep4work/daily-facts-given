@@ -148,9 +148,9 @@ Hard rules:
   (a contradiction, an oddity or a striking specific detail). Never open with a vague, generic statement.
   Bad: "Did you know Africa has many deserts?"  Good: "Did you know there is a country with no rivers at all?"
 - Only use well-established, verifiable facts. If unsure, pick a different fact. Never invent numbers.
-- Total narration: 72-88 words (about 28-34 seconds spoken; with the 5-second ender the finished video lasts
-  33-39 seconds, which is our best-performing length). Conversational, punchy, SHORT sentences, no emojis. Use the extra length for one more
-  surprising detail or the 'why', never filler.
+- Total narration: 7 to 8 sentences of about 11 words each (78-88 words, about 30-34 seconds spoken; with the
+  5-second ender the finished video lasts 35-39 seconds, our best-performing length). Conversational, punchy,
+  SHORT sentences, no emojis. Use the extra length for one more surprising detail or the 'why', never filler.
 - After the hook, explain the "why" or the twist, and end on the most surprising detail
   (not "like and subscribe"). The video must be COMPLETE: it answers its own hook, with no cliffhanger
   and no mention of a "part 2" or "next video".
@@ -251,6 +251,19 @@ def check_frame(image_path: str, place: str):
         return None
 
 
+def feedback_for(reason: str) -> str:
+    """Tell Gemini exactly why its last answer was rejected, so the retry fixes it."""
+    extra = ""
+    if reason.startswith("bad length"):
+        extra = " Write 7 to 8 sentences of about 11 words each, 78 to 88 words in total."
+    elif reason.startswith("hook"):
+        extra = " The first sentence must be under 20 words."
+    return f"\n\nYOUR PREVIOUS ANSWER WAS REJECTED: {reason}. Fix exactly that and still follow every rule above.{extra}"
+
+
+GEMINI_DOWN = "Gemini is overloaded (3 failed attempts); stopping early so the next scheduled check can retry"
+
+
 def backoff(attempt: int) -> None:
     """Pause between failed attempts so a temporary Gemini overload can pass."""
     wait = min(20 * attempt, 60)
@@ -311,7 +324,7 @@ def _valid(d: dict, used_norm: set, need_place: bool = False) -> str | None:
     if not segs[0]["text"].strip().lower().startswith("did you know"):
         return "does not start with 'Did you know'"
     words = sum(len(s["text"].split()) for s in segs)
-    if not 70 <= words <= 92:
+    if not 60 <= words <= 95:
         return f"bad length ({words} words)"
     first_sentence = re.split(r"(?<=[.?!])\s", segs[0]["text"].strip())[0]
     if len(first_sentence.split()) > 22:
@@ -337,23 +350,29 @@ def _valid(d: dict, used_norm: set, need_place: bool = False) -> str | None:
 def generate(used_topics: list[str]) -> dict:
     used_norm = {_norm(t) for t in used_topics}
     recent = ", ".join(used_topics[-60:]) or "none yet"
+    feedback, api_fail = "", 0
     for attempt in range(1, 6):
         theme = pick_theme()
         prompt = (
             PROMPT.replace("%THEME%", theme)
             .replace("%REGION%", random.choice(REGIONS))
             .replace("%USED%", recent)
-        ) + _nasa_hint() + _famous_hint(theme)
+        ) + _nasa_hint() + _famous_hint(theme) + feedback
         try:
             data = _call_gemini(prompt)
         except (requests.RequestException, ValueError, KeyError) as e:
             print(f"[script] attempt {attempt}: API/parse error: {e}")
-            if isinstance(e, requests.RequestException) and attempt < 5:
-                backoff(attempt)
+            if isinstance(e, requests.RequestException):
+                api_fail += 1
+                if api_fail >= 3:
+                    raise RuntimeError(GEMINI_DOWN)
+                if attempt < 5:
+                    backoff(attempt)
             continue
         reason = _valid(data, used_norm, need_place=theme in FAMOUS_THEMES)
         if reason:
             print(f"[script] attempt {attempt}: rejected ({reason})")
+            feedback = feedback_for(reason)
             continue
         return data
     raise RuntimeError("Could not generate a valid script after 5 attempts")
@@ -476,23 +495,29 @@ def generate_story(used_topics: list[str]) -> dict:
         rule = f"The story must have exactly {wanted} parts."
     used_norm = {_norm(t) for t in used_topics}
     recent = ", ".join(used_topics[-60:]) or "none yet"
+    feedback, api_fail = "", 0
     for attempt in range(1, 6):
         prompt = (
             STORY_PROMPT.replace("%THEME%", pick_theme(allow_famous=False))
             .replace("%REGION%", random.choice(REGIONS))
             .replace("%PARTS_RULE%", rule)
             .replace("%USED%", recent)
-        ) + _nasa_hint()
+        ) + _nasa_hint() + feedback
         try:
             data = _call_gemini(prompt)
         except (requests.RequestException, ValueError, KeyError) as e:
             print(f"[story] attempt {attempt}: API/parse error: {e}")
-            if isinstance(e, requests.RequestException) and attempt < 5:
-                backoff(attempt)
+            if isinstance(e, requests.RequestException):
+                api_fail += 1
+                if api_fail >= 3:
+                    raise RuntimeError(GEMINI_DOWN)
+                if attempt < 5:
+                    backoff(attempt)
             continue
         reason = _valid_story(data, used_norm, wanted)
         if reason:
             print(f"[story] attempt {attempt}: rejected ({reason})")
+            feedback = feedback_for(reason)
             continue
         return data
     raise RuntimeError("Could not generate a valid story after 5 attempts")
