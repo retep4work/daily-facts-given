@@ -254,11 +254,33 @@ def check_frame(image_path: str, place: str):
 def feedback_for(reason: str) -> str:
     """Tell Gemini exactly why its last answer was rejected, so the retry fixes it."""
     extra = ""
-    if reason.startswith("bad length"):
-        extra = " Write 7 to 8 sentences of about 11 words each, 78 to 88 words in total."
+    m = re.match(r"bad length \((\d+) words\)", reason)
+    if m and int(m.group(1)) < 60:
+        extra = (f" You wrote only {m.group(1)} words. Write 10 sentences of about 11 words each (100 to 110 words),"
+                 " because answers tend to come out shorter than asked.")
+    elif m:
+        extra = " Write 7 sentences of about 11 words each, about 80 words in total."
     elif reason.startswith("hook"):
         extra = " The first sentence must be under 20 words."
     return f"\n\nYOUR PREVIOUS ANSWER WAS REJECTED: {reason}. Fix exactly that and still follow every rule above.{extra}"
+
+
+def _expand(data: dict, words: int) -> dict:
+    """Second chance for a script that is too short: expanding a draft is easier for a model than hitting a length."""
+    prompt = (
+        f"This YouTube Shorts script has only {words} words, which is too short. Rewrite the SAME story, keeping the "
+        "same JSON shape and the same topic, title, place, paradox, tension, source, tags and confidence, but make it "
+        "LONGER: 7 to 8 sentences of about 11 words each (78 to 88 words in total), by adding one more surprising "
+        "detail and the 'why'. The first sentence must still start with \"Did you know\" and stay under 20 words. "
+        "Every segment keeps \"text\", \"visual\" and \"visual_alt\". Return ONLY the JSON.\n\nSCRIPT:\n" + json.dumps(data))
+    return _call_gemini(prompt)
+
+
+def _length_hint() -> str:
+    """The lite fallback model tends to write too little, so ask it for more."""
+    if _working == FALLBACK_MODEL:
+        return "\nIMPORTANT: write 9 full sentences (about 95 words); this model tends to write too little."
+    return ""
 
 
 GEMINI_DOWN = "Gemini is overloaded (3 failed attempts); stopping early so the next scheduled check can retry"
@@ -324,7 +346,7 @@ def _valid(d: dict, used_norm: set, need_place: bool = False) -> str | None:
     if not segs[0]["text"].strip().lower().startswith("did you know"):
         return "does not start with 'Did you know'"
     words = sum(len(s["text"].split()) for s in segs)
-    if not 60 <= words <= 95:
+    if not 60 <= words <= 100:
         return f"bad length ({words} words)"
     first_sentence = re.split(r"(?<=[.?!])\s", segs[0]["text"].strip())[0]
     if len(first_sentence.split()) > 22:
@@ -357,7 +379,7 @@ def generate(used_topics: list[str]) -> dict:
             PROMPT.replace("%THEME%", theme)
             .replace("%REGION%", random.choice(REGIONS))
             .replace("%USED%", recent)
-        ) + _nasa_hint() + _famous_hint(theme) + feedback
+        ) + _nasa_hint() + _famous_hint(theme) + _length_hint() + feedback
         try:
             data = _call_gemini(prompt)
         except (requests.RequestException, ValueError, KeyError) as e:
@@ -370,6 +392,15 @@ def generate(used_topics: list[str]) -> dict:
                     backoff(attempt)
             continue
         reason = _valid(data, used_norm, need_place=theme in FAMOUS_THEMES)
+        if reason and reason.startswith("bad length"):
+            n = sum(len(x.get("text", "").split()) for x in (data.get("segments") or []))
+            if 0 < n < 60:
+                print(f"[script] attempt {attempt}: only {n} words - asking the model to expand it")
+                try:
+                    data = _expand(data, n)
+                    reason = _valid(data, used_norm, need_place=theme in FAMOUS_THEMES)
+                except (requests.RequestException, ValueError, KeyError) as e:
+                    print(f"[script] expansion failed: {e}")
         if reason:
             print(f"[script] attempt {attempt}: rejected ({reason})")
             feedback = feedback_for(reason)
