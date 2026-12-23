@@ -95,7 +95,7 @@ jobs:
           ELEVENLABS_MODEL: ${{ vars.ELEVENLABS_MODEL || 'eleven_flash_v2_5' }}
           TTS_VOICE: ${{ vars.TTS_VOICE || 'en-US-GuyNeural' }}
           TTS_RATE: ${{ vars.TTS_RATE || '+8%' }}
-          ENDER_RATE: ${{ vars.ENDER_RATE || '+0%' }}
+          ENDER_RATE: ${{ vars.ENDER_RATE }}
         run: python src/main.py
       - name: Save used topics
         run: |
