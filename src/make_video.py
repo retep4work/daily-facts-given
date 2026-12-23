@@ -13,7 +13,7 @@ import requests
 VOICE = os.getenv("TTS_VOICE") or "en-US-GuyNeural"  # change with the repo variable TTS_VOICE
 RATE = os.getenv("TTS_RATE") or "+8%"  # speaking speed, e.g. "+0%" is natural, "+8%" is brisk (repo variable TTS_RATE)
 W, H = 1080, 1920
-ENDER_RATE = os.getenv("ENDER_RATE") or "+0%"  # the ender is read at a calmer pace than the narration
+ENDER_RATE = os.getenv("ENDER_RATE") or ""  # empty = the ender uses the SAME speed as the narration (consistent voice)
 ENDER_PAUSE = float(os.getenv("ENDER_PAUSE") or 0.4)  # seconds of silence before the ender
 TARGET_DB = -20.0  # every voice segment is levelled to this average volume
 VISION_CHECK = os.getenv("VISION_CHECK", "0") == "1"  # 1 = ask Gemini whether place-specific clips really show the place
